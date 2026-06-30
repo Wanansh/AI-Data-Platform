@@ -1,0 +1,224 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: linear-gradient(135deg, #0A0A0F 0%, #12121A 50%, #1A1A25 100%);
+  min-height: 100vh;
+  color: #E5E5E5;
+}
+
+/* 防止 flex 子元素溢出 */
+.min-w-0 {
+  min-width: 0;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* 消息气泡动画 */
+.message-bubble {
+  animation: slideUp 0.2s ease-out;
+}
+
+/* 高亮搜索关键词 */
+.search-highlight {
+  background: linear-gradient(120deg, #6366F1 0%, #8B5CF6 100%);
+  color: white;
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+/* Toast 通知动画 */
+@keyframes slideInRight {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-slide-in-right {
+  animation: slideInRight 0.3s ease-out;
+}
+
+/* 搜索跳转高亮闪烁 */
+@keyframes highlightPulse {
+  0%, 100% {
+    background-color: transparent;
+    box-shadow: none;
+  }
+  25%, 75% {
+    background-color: rgba(99, 102, 241, 0.15);
+    box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1), inset 0 0 20px rgba(99, 102, 241, 0.05);
+  }
+  50% {
+    background-color: rgba(99, 102, 241, 0.25);
+    box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.15), inset 0 0 30px rgba(99, 102, 241, 0.1);
+  }
+}
+
+.message-highlight {
+  animation: highlightPulse 1.5s ease-in-out 2;
+  border-radius: 12px;
+}
+
+/* ─── 文档 Markdown 渲染样式 ─── */
+
+.doc-markdown {
+  word-break: break-word;
+}
+
+.doc-markdown h1,
+.doc-markdown h2,
+.doc-markdown h3,
+.doc-markdown h4,
+.doc-markdown h5,
+.doc-markdown h6 {
+  color: #e2e8f0;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 1.25em 0 0.5em;
+}
+
+.doc-markdown h1 { font-size: 1.5rem; }
+.doc-markdown h2 { font-size: 1.25rem; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.3em; }
+.doc-markdown h3 { font-size: 1.1rem; }
+.doc-markdown h4 { font-size: 1rem; }
+
+.doc-markdown p {
+  margin: 0.5em 0;
+  line-height: 1.75;
+}
+
+.doc-markdown ul,
+.doc-markdown ol {
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+
+.doc-markdown li {
+  line-height: 1.7;
+}
+
+.doc-markdown strong {
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.doc-markdown code {
+  background: rgba(255,255,255,0.08);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  font-size: 0.9em;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+.doc-markdown pre {
+  background: rgba(0,0,0,0.3);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 8px;
+  padding: 1em;
+  overflow-x: auto;
+  margin: 0.75em 0;
+}
+
+.doc-markdown pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.doc-markdown blockquote {
+  border-left: 3px solid rgba(99, 102, 241, 0.5);
+  padding: 0.25em 1em;
+  margin: 0.75em 0;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.05);
+  border-radius: 0 6px 6px 0;
+}
+
+/* ─── Markdown 表格 ─── */
+
+.doc-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  margin: 0.75em 0;
+  border-spacing: 0;
+}
+
+.doc-markdown thead th {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+  font-weight: 600;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  white-space: nowrap;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+}
+
+.doc-markdown tbody td {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #d1d5db;
+  vertical-align: top;
+}
+
+.doc-markdown tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.doc-markdown tbody tr:hover {
+  background: rgba(99, 102, 241, 0.06);
+}
+
+/* 水平滚动容器（宽表格） */
+.doc-markdown .table-wrapper {
+  overflow-x: auto;
+  margin: 0.75em 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.06);
+}
+
+/* ─── 分隔线 ─── */
+
+.doc-markdown hr {
+  border: none;
+  border-top: 1px solid rgba(255,255,255,0.1);
+  margin: 1.5em 0;
+}

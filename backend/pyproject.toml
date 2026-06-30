@@ -1,0 +1,46 @@
+[project]
+name = "aiwxchat-backend"
+version = "0.1.0"
+description = "AiWxChat - WeChat AI Knowledge Base for Sales Training"
+requires-python = ">=3.11"
+dependencies = [
+    # Web Framework
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "python-multipart>=0.0.9",
+    # Database
+    "sqlalchemy>=2.0.25",
+    "psycopg2-binary>=2.9.9",
+    "pgvector>=0.2.4",
+    # Configuration
+    "python-dotenv>=1.0.1",
+    "pydantic>=2.6.0",
+    "pydantic-settings>=2.1.0",
+    # Volcengine TOS (Object Storage)
+    "tos==2.7.1",
+    # Qdrant (Remote Knowledge Base Sync)
+    "qdrant-client>=1.9.0",
+    # HTTP & Embedding & AI
+    "requests>=2.31.0",
+    "numpy>=1.26.0",
+    "openai>=1.0.0",
+    "sentence-transformers>=3.0.0",
+    # Authentication
+    "python-jose[cryptography]>=3.3.0",
+    "bcrypt>=4.0.0",
+    # Document Parsing (pymupdf4llm for PDF Markdown, unstructured for Word/PPT/etc.)
+    "pymupdf4llm>=1.27.0",
+    "unstructured[docx,pptx]>=0.16.0",
+    # Automation
+    "watchdog>=4.0.0",
+    "apscheduler>=3.10.0",
+]
+
+[project.scripts]
+dev = "uvicorn app.main:app --reload --host 0.0.0.0 --port 8000"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "httpx>=0.26.0",
+]
