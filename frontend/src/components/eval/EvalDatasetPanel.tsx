@@ -386,7 +386,7 @@ export default function EvalDatasetPanel() {
         <Modal title="新建项目" onClose={() => setShowProjectForm(false)}>
           <Field label="Code（英文标识，如 hot_rolling）"><input value={projectForm.code} onChange={e => setProjectForm({ ...projectForm, code: e.target.value })} className="input-field" placeholder="hot_rolling" /></Field>
           <Field label="名称"><input value={projectForm.name} onChange={e => setProjectForm({ ...projectForm, name: e.target.value })} className="input-field" placeholder="热轧" /></Field>
-          <Field label="描述"><textarea value={projectForm.description} onChange={e => setProjectForm({ ...projectForm, description: e.target.value })} className="input-field h-20" placeholder="热轧钢卷销售知识库评测" /></Field>
+          <Field label="描述"><textarea value={projectForm.description} onChange={e => setProjectForm({ ...projectForm, description: e.target.value })} className="input-field h-20" placeholder="热轧钢卷业务知识库评测" /></Field>
           <button onClick={handleCreateProject} className="btn-primary w-full mt-2">创建</button>
         </Modal>
       )}

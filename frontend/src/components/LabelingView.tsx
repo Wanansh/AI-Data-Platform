@@ -35,11 +35,11 @@ interface Stats {
 }
 
 const CATEGORIES = [
-  { id: 'sales', name: '销售话术', color: 'bg-yellow-500' },
-  { id: 'course', name: '课程咨询', color: 'bg-blue-500' },
-  { id: 'objection', name: '异议处理', color: 'bg-red-500' },
-  { id: 'closing', name: '成交转化', color: 'bg-green-500' },
-  { id: 'followup', name: '客户跟进', color: 'bg-purple-500' },
+  { id: 'sales', name: '业务沟通', color: 'bg-yellow-500' },
+  { id: 'course', name: '业务咨询', color: 'bg-blue-500' },
+  { id: 'objection', name: '问题处理', color: 'bg-red-500' },
+  { id: 'closing', name: '转化闭环', color: 'bg-green-500' },
+  { id: 'followup', name: '客户服务', color: 'bg-purple-500' },
   { id: 'qa', name: '问答', color: 'bg-cyan-500' },
   { id: 'junk', name: '垃圾数据', color: 'bg-gray-500' },
 ]

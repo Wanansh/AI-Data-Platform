@@ -1,5 +1,4 @@
 import axios from 'axios'
-import type { Session, Message, SearchResult, PaginatedResponse } from './types'
 
 const api = axios.create({
   baseURL: '/api',
@@ -20,7 +19,6 @@ api.interceptors.response.use(
   response => response,
   error => {
     if (error.response?.status === 401) {
-      // Token 过期或无效，清除并派发事件（AuthContext 会监听）
       localStorage.removeItem('access_token')
       localStorage.removeItem('refresh_token')
       window.dispatchEvent(new Event('auth:unauthorized'))
@@ -29,227 +27,7 @@ api.interceptors.response.use(
   }
 )
 
-// 会话相关
-export async function getSessions(params: {
-  page?: number
-  page_size?: number
-  search?: string
-  session_type?: 'all' | 'private' | 'chatroom'  // 新参数：会话类型
-  exclude_chatroom?: boolean  // 是否排除群聊（默认true）
-}): Promise<PaginatedResponse<Session>> {
-  const { data } = await api.get('/chats/sessions', { params })
-  return data
-}
-
-export async function getSession(sessionId: string): Promise<Session> {
-  const { data } = await api.get(`/chats/sessions/${encodeURIComponent(sessionId)}`)
-  return data
-}
-
-// 聊天历史
-export async function getChatHistory(
-  sessionId: string,
-  params: {
-    page?: number
-    page_size?: number
-    before_time?: number
-    after_time?: number
-    msg_type?: number
-  }
-): Promise<PaginatedResponse<Message>> {
-  const { data } = await api.get(`/chats/history/${encodeURIComponent(sessionId)}`, { params })
-  return data
-}
-
-// 消息上下文（搜索跳转定位用）
-export async function getMessageContext(
-  messageId: number,
-  contextSize: number = 25
-): Promise<{
-  target_message_id: number
-  session_id: string
-  items: Message[]
-  total: number
-}> {
-  const { data } = await api.get(`/chats/context/${messageId}`, {
-    params: { context_size: contextSize }
-  })
-  return data
-}
-
-// 搜索相关
-export async function searchMessages(params: {
-  q: string
-  page?: number
-  page_size?: number
-  session_id?: string
-  start_time?: number
-  end_time?: number
-}): Promise<{
-  items: SearchResult[]
-  total: number
-  query: string
-  page: number
-  page_size: number
-  has_more: boolean
-}> {
-  const { data } = await api.get('/search/messages', { params })
-  return data
-}
-
-export async function searchSessions(q: string, limit = 10): Promise<{
-  session_id: string
-  display_name: string
-  is_chatroom: boolean
-  message_count: number
-}[]> {
-  const { data } = await api.get('/search/sessions', { params: { q, limit } })
-  return data
-}
-
-// 后台管理相关
-export interface StagingConversation {
-  id: number
-  session_id: string
-  original_text: string
-  cleaned_text: string
-  conversation_json: Array<{ role: string; content: string; sender_name?: string; msg_id: number; timestamp: number }>
-  auto_question?: string
-  auto_answer?: string
-  human_question?: string
-  human_answer?: string
-  auto_category?: string
-  human_category?: string
-  auto_quality_score?: number
-  auto_flags?: Record<string, any>
-  human_notes?: string
-  status: string
-  start_time: number
-  end_time: number
-  source_message_ids: number[]
-  created_at?: string
-}
-
-export interface AdminStats {
-  raw_chats: {
-    total: number
-    pending: number
-    approved: number
-    rejected: number
-  }
-  sessions: {
-    total: number
-    processed: number
-    unprocessed: number
-  }
-  staging_conversations: {
-    total: number
-    pending: number
-    approved: number
-    rejected: number
-  }
-}
-
-export async function getAdminStats(): Promise<AdminStats> {
-  const { data } = await api.get('/admin/stats')
-  return data
-}
-
-export async function preprocessSessions(params: {
-  session_ids?: string[]
-  window_seconds?: number
-  limit?: number
-  process_all?: boolean
-}): Promise<{ total_created: number; results: Array<{ session_id: string; created?: number; error?: string }>; processed: number; total: number; has_more: boolean }> {
-  const timeout = params.process_all ? 300000 : 30000
-  const { data } = await api.post('/admin/preprocess', params, { timeout })
-  return data
-}
-
-export async function getStagingConversations(params: {
-  status?: string
-  session_id?: string
-  category?: string
-  min_quality?: number
-  page?: number
-  page_size?: number
-}): Promise<{ total: number; page: number; page_size: number; items: StagingConversation[] }> {
-  const { data } = await api.get('/admin/staging/list', { params })
-  return data
-}
-
-export async function getStagingDetail(stagingId: number): Promise<{
-  staging: StagingConversation
-  original_messages: Array<{
-    id: number
-    sender_name?: string
-    content: string
-    clean_content?: string
-    timestamp: number
-    msg_type: number
-    is_sender: boolean
-    status: string
-    auto_category?: string
-  }>
-}> {
-  const { data } = await api.get(`/admin/staging/${stagingId}`)
-  return data
-}
-
-export async function updateStaging(stagingId: number, params: {
-  cleaned_text?: string
-  human_question?: string
-  human_answer?: string
-  human_category?: string
-  human_notes?: string
-}): Promise<{ success: boolean; message: string }> {
-  const { data } = await api.put(`/admin/staging/${stagingId}`, params)
-  return data
-}
-
-export async function approveStaging(stagingId: number, category?: string): Promise<{ success: boolean; message: string }> {
-  const { data } = await api.post(`/admin/staging/${stagingId}/approve`, null, { params: { category } })
-  return data
-}
-
-export async function rejectStaging(stagingId: number, notes?: string): Promise<{ success: boolean; message: string }> {
-  const { data } = await api.post(`/admin/staging/${stagingId}/reject`, null, { params: { notes } })
-  return data
-}
-
-export async function batchActionStaging(params: {
-  staging_ids: number[]
-  action: 'approve' | 'reject' | 'delete'
-  category?: string
-  notes?: string
-}): Promise<{ success: boolean; updated: number; deleted: number }> {
-  const { data } = await api.post('/admin/staging/batch', params)
-  return data
-}
-
-export async function mergeMessages(messageIds: number[]): Promise<{ success: boolean; staging_id: number; message: string }> {
-  const { data } = await api.post('/admin/messages/merge', { message_ids: messageIds })
-  return data
-}
-
-export async function bulkFilter(params: {
-  keyword: string
-  action: 'reject' | 'approve'
-  session_ids?: string[]
-}): Promise<{ success: boolean; updated: number; keyword: string }> {
-  const { data } = await api.post('/admin/bulk-filter', params)
-  return data
-}
-
-export async function publishStaging(stagingId: number): Promise<{ success: boolean; message: string }> {
-  const { data } = await api.post(`/admin/staging/${stagingId}/publish`)
-  return data
-}
-
-export async function cleanOldData(): Promise<{ success: boolean; deleted_old_time: number; deleted_chatroom: number; total_deleted: number; message: string }> {
-  const { data } = await api.post('/admin/clean-old-data')
-  return data
-}
+export default api
 
 // 已标注数据导出相关
 export async function previewLabeledExport(config: {
@@ -388,8 +166,6 @@ export async function getIngestDocumentChunks(
   return data
 }
 
-export default api
-
 
 // ==================== 提示词管理（Prompt） ====================
 
@@ -503,6 +279,54 @@ export async function promoteKBVersion(versionId: number): Promise<KBVersion> {
 
 export async function getKBVersionStats(versionId: number): Promise<Record<string, any>> {
   const { data } = await api.get(`/eval/kb-versions/${versionId}/stats`)
+  return data
+}
+
+export async function rollbackKBVersion(versionId: number): Promise<KBVersion> {
+  const { data } = await api.post(`/eval/kb-versions/${versionId}/rollback`)
+  return data
+}
+
+export async function deleteKBVersion(versionId: number): Promise<{ deleted: boolean; qdrant_collection_deleted: boolean }> {
+  const { data } = await api.delete(`/eval/kb-versions/${versionId}`)
+  return data
+}
+
+export async function retryKBVersion(versionId: number): Promise<KBVersion> {
+  const { data } = await api.post(`/eval/kb-versions/${versionId}/retry`)
+  return data
+}
+
+export async function cancelKBVersion(versionId: number): Promise<KBVersion> {
+  const { data } = await api.post(`/eval/kb-versions/${versionId}/cancel`)
+  return data
+}
+
+export interface PromoteHistoryItem {
+  id: number
+  version_id: number
+  version_name?: string
+  previous_version_id?: number
+  action_type: string
+  performed_by?: string
+  notes?: string
+  performed_at?: string
+}
+
+export async function getPromoteHistory(versionId?: number): Promise<PromoteHistoryItem[]> {
+  const { data } = await api.get('/eval/kb-versions/promote-history', {
+    params: versionId ? { version_id: versionId } : {},
+  })
+  return data
+}
+
+export async function cleanupKBVersions(
+  retentionDays: number = 30,
+  keepLastN: number = 3
+): Promise<{ deleted_collections: number; deleted_records: number; errors: string[] }> {
+  const { data } = await api.post('/eval/kb-versions/cleanup', null, {
+    params: { retention_days: retentionDays, keep_last_n: keepLastN },
+  })
   return data
 }
 
@@ -731,5 +555,108 @@ export async function batchReviewBadcases(payload: { result_ids: number[]; root_
 
 export async function promoteBadcases(payload: { result_ids: number[]; target_version_id: number }): Promise<{ promoted: number; errors: any[] }> {
   const { data } = await api.post('/eval/results/promote', payload)
+  return data
+}
+
+
+// ==================== 数据清洗 ====================
+
+export interface ChatSession {
+  id: number
+  session_id: string
+  display_name: string | null
+  is_chatroom: boolean
+  last_message: string | null
+  last_time: number | null
+  message_count: number
+}
+
+export interface RawMessage {
+  id: number
+  sender_name: string | null
+  content: string | null
+  clean_content: string | null
+  timestamp: number
+  msg_type: number
+  is_sender: boolean
+  status: string | null
+  auto_category: string | null
+}
+
+export interface ChatSessionListResponse {
+  items: ChatSession[]
+  total: number
+  page: number
+  page_size: number
+  has_more: boolean
+}
+
+export interface ChatHistoryResponse {
+  session_id: string
+  display_name: string | null
+  messages: RawMessage[]
+  page: number
+  page_size: number
+  total: number
+  has_more: boolean
+}
+
+export async function triggerETLImport(clearExisting?: boolean): Promise<{ success: boolean; message: string; stats: any }> {
+  const { data } = await api.post('/admin/etl', null, {
+    params: clearExisting ? { clear_existing: true } : {},
+    timeout: 300000,
+  })
+  return data
+}
+
+export async function getChatSessions(params?: {
+  page?: number
+  page_size?: number
+  search?: string
+  exclude_chatroom?: boolean
+}): Promise<ChatSessionListResponse> {
+  const { data } = await api.get('/chats/sessions', { params })
+  return data
+}
+
+export async function getChatHistory(
+  sessionId: string,
+  params?: { page?: number; page_size?: number }
+): Promise<ChatHistoryResponse> {
+  const { data } = await api.get(`/chats/history/${sessionId}`, { params })
+  return data
+}
+
+export async function getAdminStats(): Promise<{
+  raw_chats: { total: number; pending: number; approved: number; rejected: number }
+  sessions: { total: number; processed: number; unprocessed: number }
+  staging_conversations: { total: number; pending: number; approved: number; rejected: number }
+}> {
+  const { data } = await api.get('/admin/stats')
+  return data
+}
+
+
+// ==================== 语义搜索 ====================
+
+export interface SemanticSearchResult {
+  id: number
+  content_block: string
+  topic_summary: string
+  session_id: string
+  keywords: string[]
+  chunk_type: string
+  start_time?: number
+  end_time?: number
+  quality_score?: number
+  similarity: number
+  source: string
+}
+
+export async function semanticSearch(
+  query: string,
+  params?: { limit?: number; chunk_type?: string; session_id?: string }
+): Promise<{ query: string; total: number; results: SemanticSearchResult[] }> {
+  const { data } = await api.get('/search/semantic', { params: { q: query, ...params } })
   return data
 }

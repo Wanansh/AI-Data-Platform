@@ -23,7 +23,7 @@ settings = get_settings()
 class ContentType(str, Enum):
     """内容形态分类 — 决定数据进入哪个库"""
     KNOWLEDGE = "knowledge"    # 标准知识 → 入知识库 (事实陈述、FAQ、判定建议)
-    SCRIPT = "script"          # 销售话术 → 入话术库 (推销、异议处理、成交引导)
+    SCRIPT = "script"          # 业务沟通 → 入知识库 (推销、问题处理、成交引导)
     NOISE = "noise"            # 噪声 → 丢弃 (纯追问、打招呼、无信息量)
 
 
@@ -33,7 +33,7 @@ class RagEntry:
     question: str           # 标准化问题
     answer: str             # 标准化答案
     category: str           # 原始分类
-    intent: str = ""        # 用户意图 (如: 课程咨询/价格咨询/学习周期)
+    intent: str = ""        # 用户意图 (如: 业务咨询/价格咨询/学习周期)
     tags: List[str] = field(default_factory=list)    # 标签
     source: str = ""        # 来源
     confidence: float = 0.0 # 置信度 0-1
@@ -58,7 +58,7 @@ JUNK_ANSWER_PATTERNS = [
 ]
 
 # 价格模板 (完全重复的需去重只保留一条)
-PRICE_TEMPLATE = "价格这块懂王Ai经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
+PRICE_TEMPLATE = "价格这块数据助手经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
 
 # 销售追问模式 (答案不是知识而是销售动作)
 SALES_ACTION_PATTERNS = [
@@ -244,7 +244,7 @@ def classify_content_type(question: str, answer: str, category: str = "") -> str
     if len(a_lines) > 0 and probing_lines / len(a_lines) > 0.6:
         return ContentType.NOISE.value
 
-    # ---- 2. 检查是否销售话术 ----
+    # ---- 2. 检查是否业务沟通 ----
     sales_signals = 0
     # 直播引流
     for pattern in EPHEMERAL_PATTERNS:
@@ -399,7 +399,7 @@ REWRITE_PROMPT = """你是一个数据标注工程师。你的任务是对微信
 ## 清洗规则
 
 ### question（轻度清理，保留原意）
-- 去掉称呼（"剑哥"、"懂王"、"老师"）和微信表情符号
+- 去掉称呼（"剑哥"、"数据助手"、"老师"）和微信表情符号
 - **保留用户原始的口语表达**，不要改成书面语
 - "打招呼 + 实际问题" → 只保留实际问题
 
@@ -450,7 +450,7 @@ REWRITE_PROMPT = """你是一个数据标注工程师。你的任务是对微信
 
 ### content_type（内容形态）
 - "knowledge": 包含事实信息（课程内容、学习方式、技术栈、就业数据等）
-- "script": 销售话术（推销、异议处理、成交引导、激励性表达）
+- "script": 业务沟通（推销、问题处理、成交引导、激励性表达）
 - "noise": 纯追问/纯打招呼/删完噪声后无内容
 
 ### source（来源推断）
@@ -894,7 +894,7 @@ def rule_based_rewrite(entries: List[Dict]) -> List[Dict]:
         # 清理问题中的自我介绍
         q_clean = re.sub(r'^我是[^\n]{1,20}\n', '', q).strip()
         # 移除称呼
-        q_clean = re.sub(r'^(剑哥|懂王|懂哥|老师|大佬|老哥|哥|宝)[，,\s]*', '', q_clean).strip()
+        q_clean = re.sub(r'^(剑哥|数据助手|懂哥|老师|大佬|老哥|哥|宝)[，,\s]*', '', q_clean).strip()
         # 移除表情
         q_clean = re.sub(r'\[[\u4e00-\u9fa5]+\]', '', q_clean).strip()
 

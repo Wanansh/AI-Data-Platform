@@ -28,7 +28,7 @@
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | Integer PK | 试卷 ID |
-| title | String(200) | 试卷标题，如"销售话术考核 #3" |
+| title | String(200) | 试卷标题，如"业务沟通考核 #3" |
 | category | String(50) | 考核分类：sales/objection/closing/course/followup |
 | questions_json | JSON | 题目数组 `[{id, question, reference_answer, difficulty, category}]` |
 | question_count | Integer | 题目数量 |
@@ -156,7 +156,7 @@ for i, q in enumerate(questions):
 #### 步骤 5：写入数据库
 
 Router 层创建 `Quiz` 记录：
-- `title`：用户指定 或 自动生成（如"销售话术考核 #3"）
+- `title`：用户指定 或 自动生成（如"业务沟通考核 #3"）
 - `category`：考核分类
 - `questions_json`：完整题目数组
 - `question_count`：实际题目数
@@ -167,7 +167,7 @@ Router 层创建 `Quiz` 记录：
 ```json
 {
     "id": 1,
-    "title": "销售话术考核 #3",
+    "title": "业务沟通考核 #3",
     "category": "sales",
     "question_count": 10,
     "questions": [...]

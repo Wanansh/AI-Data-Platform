@@ -2,18 +2,25 @@
 """
 知识库版本管理服务
 从 knowledge_chunks 表按配置重建到新 Qdrant Collection
+支持版本发布、回滚、归档、删除、清理
 """
 import json
 import hashlib
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional, Dict
 
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy import func
 
-from app.models.eval import KnowledgeBaseVersion, KBVersionStatus
+from app.models.eval import KnowledgeBaseVersion, KBVersionStatus, PromoteHistory, PromoteActionType
 
+# 构建取消信号
+_cancel_events: dict[int, threading.Event] = {}
+_cancel_lock = threading.Lock()
+
+
+# ==================== 查询 ====================
 
 def list_kb_versions(
     db: DBSession,
@@ -30,6 +37,65 @@ def get_kb_version(db: DBSession, version_id: int) -> Optional[KnowledgeBaseVers
     """获取单个版本"""
     return db.query(KnowledgeBaseVersion).filter(KnowledgeBaseVersion.id == version_id).first()
 
+
+def get_promote_history(
+    db: DBSession,
+    version_id: Optional[int] = None,
+) -> List[dict]:
+    """获取发布/回滚历史"""
+    query = db.query(PromoteHistory).order_by(PromoteHistory.performed_at.desc())
+    if version_id:
+        query = query.filter(PromoteHistory.version_id == version_id)
+
+    records = query.all()
+    return [
+        {
+            "id": r.id,
+            "version_id": r.version_id,
+            "version_name": r.version.version_name if r.version else None,
+            "previous_version_id": r.previous_version_id,
+            "action_type": r.action_type,
+            "performed_by": r.performed_by,
+            "notes": r.notes,
+            "performed_at": r.performed_at.isoformat() if r.performed_at else None,
+        }
+        for r in records
+    ]
+
+
+def get_kb_version_stats(db: DBSession, version_id: int) -> Dict:
+    """获取知识库版本统计（chunk 数量等）"""
+    kbv = get_kb_version(db, version_id)
+    if not kbv:
+        raise ValueError("版本不存在")
+
+    stats: Dict = {
+        "version_name": kbv.version_name,
+        "status": kbv.status,
+        "chunk_count": kbv.chunk_count,
+        "error_message": kbv.error_message,
+    }
+
+    # 尝试从 Qdrant 获取实时信息
+    if kbv.qdrant_collection:
+        try:
+            from app.services.qdrant_sync import _get_qdrant_client
+            client = _get_qdrant_client()
+            collections = [c.name for c in client.get_collections().collections]
+            if kbv.qdrant_collection in collections:
+                info = client.get_collection(kbv.qdrant_collection)
+                stats["qdrant_points"] = info.points_count
+                stats["qdrant_status"] = info.status.value if info.status else "unknown"
+            else:
+                stats["qdrant_points"] = 0
+                stats["qdrant_status"] = "not_found"
+        except Exception as e:
+            stats["qdrant_error"] = str(e)
+
+    return stats
+
+
+# ==================== 创建 & 生命周期 ====================
 
 def create_kb_version(
     db: DBSession,
@@ -71,77 +137,133 @@ def create_kb_version(
     return kbv
 
 
-def promote_to_production(db: DBSession, version_id: int) -> KnowledgeBaseVersion:
-    """
-    将指定 KB 版本发布为线上生产版本。
-    将 Qdrant alias（来自配置 QDRANT_COLLECTION）指向该版本的 collection，
-    同时更新 is_production 标记。
-    """
+# ==================== 发布 & 回滚 ====================
+
+def _do_promote(db: DBSession, kbv: KnowledgeBaseVersion):
+    """内部：切换 Qdrant alias 到指定版本的 collection，更新 DB 标记"""
     from app.config import get_settings
     from app.services.qdrant_sync import _get_qdrant_client
+    from qdrant_client.models import CreateAliasOperation
 
+    settings = get_settings()
+    alias_name = settings.qdrant_collection
+
+    if not settings.qdrant_url:
+        raise ValueError("Qdrant 未配置，请先设置 QDRANT_URL")
+
+    client = _get_qdrant_client()
+
+    # 确保目标 collection 存在
+    collections = {c.name for c in client.get_collections().collections}
+    if kbv.qdrant_collection not in collections:
+        raise ValueError(f"目标集合 {kbv.qdrant_collection} 在 Qdrant 中不存在，请先完成构建")
+
+    # 删除旧 alias，创建新 alias
+    try:
+        client.delete_alias(alias_name)
+        print(f"[KB-Promote] Deleted existing alias: {alias_name}")
+    except Exception:
+        pass
+
+    client.update_collection_aliases(
+        change_aliases_operations=[
+            CreateAliasOperation(
+                create_alias={
+                    "collection_name": kbv.qdrant_collection,
+                    "alias_name": alias_name,
+                }
+            )
+        ]
+    )
+    print(f"[KB-Promote] Alias {alias_name} → {kbv.qdrant_collection}")
+
+    # 更新 DB
+    db.query(KnowledgeBaseVersion).filter(
+        KnowledgeBaseVersion.is_production == True  # noqa: E712
+    ).update({"is_production": False})
+    kbv.is_production = True
+
+
+def promote_to_production(
+    db: DBSession,
+    version_id: int,
+    performed_by: str = "system",
+) -> KnowledgeBaseVersion:
+    """将指定 KB 版本发布为线上生产版本"""
     kbv = get_kb_version(db, version_id)
     if not kbv:
         raise ValueError("版本不存在")
     if kbv.status != KBVersionStatus.READY.value:
         raise ValueError("只能发布就绪状态的版本")
 
-    settings = get_settings()
-    alias_name = settings.qdrant_collection  # "sales_knowledge" 等
-
-    if not settings.qdrant_url:
-        raise ValueError("Qdrant 未配置，请先设置 QDRANT_URL")
-
-    try:
-        client = _get_qdrant_client()
-
-        # 确保目标 collection 存在
-        collections = {c.name for c in client.get_collections().collections}
-        if kbv.qdrant_collection not in collections:
-            raise ValueError(f"目标集合 {kbv.qdrant_collection} 在 Qdrant 中不存在，请先完成构建")
-
-        # 切换 alias：线上项目读 alias_name，指向 kbv.qdrant_collection
-        from qdrant_client.models import AliasOperations, CreateAliasOperation, DeleteAliasOperation
-
-        # 如果 alias 已存在，先删除再重建（原子操作）
-        try:
-            client.delete_alias(alias_name)
-            print(f"[KB-Promote] Deleted existing alias: {alias_name}")
-        except Exception:
-            pass  # alias 不存在就算了
-
-        client.update_collection_aliases(
-            change_aliases_operations=[
-                CreateAliasOperation(
-                    create_alias={
-                        "collection_name": kbv.qdrant_collection,
-                        "alias_name": alias_name,
-                    }
-                )
-            ]
-        )
-        print(f"[KB-Promote] Alias {alias_name} → {kbv.qdrant_collection}")
-
-    except Exception as e:
-        raise ValueError(f"Qdrant 别名切换失败: {e}")
-
-    # 更新数据库标记
-    # 取消旧的生产版本
-    db.query(KnowledgeBaseVersion).filter(
+    # 记录当前生产版本
+    current_prod = db.query(KnowledgeBaseVersion).filter(
         KnowledgeBaseVersion.is_production == True  # noqa: E712
-    ).update({"is_production": False})
+    ).first()
 
-    # 设置新的生产版本
-    kbv.is_production = True
+    _do_promote(db, kbv)
     db.commit()
     db.refresh(kbv)
 
-    print(f"[KB-Promote] {kbv.version_name} is now production (alias: {alias_name})")
+    # 记录发布历史
+    history = PromoteHistory(
+        version_id=kbv.id,
+        previous_version_id=current_prod.id if current_prod and current_prod.id != kbv.id else None,
+        action_type=PromoteActionType.PROMOTE.value,
+        performed_by=performed_by,
+        notes=f"发布版本 {kbv.version_name} 到生产环境",
+    )
+    db.add(history)
+    db.commit()
+    db.refresh(kbv)
+
+    print(f"[KB-Promote] {kbv.version_name} is now production (alias: {kbv.qdrant_collection})")
     return kbv
 
 
+def rollback_to_version(
+    db: DBSession,
+    version_id: int,
+    performed_by: str = "system",
+    notes: Optional[str] = None,
+) -> KnowledgeBaseVersion:
+    """回滚到指定历史版本（重新发布为生产版本）"""
+    kbv = get_kb_version(db, version_id)
+    if not kbv:
+        raise ValueError("版本不存在")
+    if kbv.status not in (KBVersionStatus.READY.value, KBVersionStatus.ARCHIVED.value):
+        raise ValueError("只能回滚到就绪或归档状态的版本")
+
+    current_prod = db.query(KnowledgeBaseVersion).filter(
+        KnowledgeBaseVersion.is_production == True  # noqa: E712
+    ).first()
+
+    _do_promote(db, kbv)
+    db.commit()
+    db.refresh(kbv)
+
+    # 记录回滚历史
+    history = PromoteHistory(
+        version_id=kbv.id,
+        previous_version_id=current_prod.id if current_prod and current_prod.id != kbv.id else None,
+        action_type=PromoteActionType.ROLLBACK.value,
+        performed_by=performed_by,
+        notes=notes or f"回滚到版本 {kbv.version_name}",
+    )
+    db.add(history)
+    db.commit()
+    db.refresh(kbv)
+
+    print(f"[KB-Rollback] Rolled back to {kbv.version_name}")
+    return kbv
+
+
+# ==================== 归档 & 删除 & 清理 ====================
+
 def archive_kb_version(db: DBSession, version_id: int) -> KnowledgeBaseVersion:
-    """归档版本"""
+    """归档版本（删除 Qdrant collection，保留数据库记录）"""
+    from app.services.qdrant_sync import _get_qdrant_client
+
     kbv = get_kb_version(db, version_id)
     if not kbv:
         raise ValueError("版本不存在")
@@ -149,6 +271,17 @@ def archive_kb_version(db: DBSession, version_id: int) -> KnowledgeBaseVersion:
         raise ValueError("版本已归档")
     if kbv.status == KBVersionStatus.BUILDING.value:
         raise ValueError("构建中的版本不可归档")
+    if kbv.is_production:
+        raise ValueError("不能归档线上生产版本，请先发布其他版本")
+
+    # 删除 Qdrant collection
+    if kbv.qdrant_collection:
+        try:
+            client = _get_qdrant_client()
+            client.delete_collection(kbv.qdrant_collection)
+            print(f"[KB-Archive] Deleted Qdrant collection: {kbv.qdrant_collection}")
+        except Exception as e:
+            print(f"[KB-Archive] Failed to delete Qdrant collection {kbv.qdrant_collection}: {e}")
 
     kbv.status = KBVersionStatus.ARCHIVED.value
     db.commit()
@@ -156,42 +289,195 @@ def archive_kb_version(db: DBSession, version_id: int) -> KnowledgeBaseVersion:
     return kbv
 
 
-def get_kb_version_stats(db: DBSession, version_id: int) -> Dict:
-    """获取知识库版本统计（chunk 数量等）"""
+def delete_kb_version(db: DBSession, version_id: int) -> dict:
+    """删除知识库版本（数据库记录 + Qdrant collection）"""
+    from app.services.qdrant_sync import _get_qdrant_client
+    from app.models.eval import EvalTask
+
     kbv = get_kb_version(db, version_id)
     if not kbv:
         raise ValueError("版本不存在")
 
-    stats: Dict = {
-        "version_name": kbv.version_name,
-        "status": kbv.status,
-        "chunk_count": kbv.chunk_count,
-    }
+    # 不能删除线上版本
+    if kbv.is_production:
+        raise ValueError("不能删除线上生产版本，请先发布其他版本")
 
-    # 尝试从 Qdrant 获取实时信息
+    # 检查是否被评测任务引用
+    task_count = db.query(EvalTask).filter(
+        EvalTask.knowledge_version_id == version_id
+    ).count()
+    if task_count > 0:
+        raise ValueError(f"该版本被 {task_count} 个评测任务引用，无法删除")
+
+    # 删除 Qdrant collection
+    qdrant_deleted = False
     if kbv.qdrant_collection:
         try:
-            from app.services.qdrant_sync import _get_qdrant_client
             client = _get_qdrant_client()
-            collections = [c.name for c in client.get_collections().collections]
-            if kbv.qdrant_collection in collections:
-                info = client.get_collection(kbv.qdrant_collection)
-                stats["qdrant_points"] = info.points_count
-                stats["qdrant_status"] = info.status.value if info.status else "unknown"
-            else:
-                stats["qdrant_points"] = 0
-                stats["qdrant_status"] = "not_found"
+            client.delete_collection(kbv.qdrant_collection)
+            qdrant_deleted = True
+            print(f"[KB-Delete] Deleted Qdrant collection: {kbv.qdrant_collection}")
         except Exception as e:
-            stats["qdrant_error"] = str(e)
+            print(f"[KB-Delete] Failed to delete Qdrant collection: {e}")
 
-    return stats
+    # 删除 DB 记录
+    db.delete(kbv)
+    db.commit()
+
+    return {"deleted": True, "qdrant_collection_deleted": qdrant_deleted}
 
 
-# ==================== 构建逻辑 ====================
+def cleanup_kb_versions(
+    db: DBSession,
+    retention_days: int = 30,
+    keep_last_n: int = 3,
+) -> dict:
+    """清理旧的 Qdrant collections 和数据库记录。
 
+    规则：
+    1. 始终保留当前生产版本
+    2. 保留最近 N 个非生产版本的 Qdrant collection
+    3. 删除 archived 状态且超过 retention_days 的版本
+    4. 删除 failed 状态且超过 24 小时的版本
+    """
+    from app.services.qdrant_sync import _get_qdrant_client
+
+    result = {"deleted_collections": 0, "deleted_records": 0, "errors": []}
+
+    all_versions = db.query(KnowledgeBaseVersion).order_by(
+        KnowledgeBaseVersion.created_at.desc()
+    ).all()
+
+    if not all_versions:
+        return result
+
+    production = [v for v in all_versions if v.is_production]
+    non_production = [v for v in all_versions if not v.is_production]
+
+    # 需要保留的 Qdrant collection 集合
+    keep_collections: set = set()
+    for v in production:
+        if v.qdrant_collection:
+            keep_collections.add(v.qdrant_collection)
+    for v in non_production[:keep_last_n]:
+        if v.qdrant_collection:
+            keep_collections.add(v.qdrant_collection)
+
+    # 获取 Qdrant 连接
+    try:
+        client = _get_qdrant_client()
+        qdrant_collections = {c.name for c in client.get_collections().collections}
+    except Exception as e:
+        result["errors"].append(f"Qdrant 连接失败: {e}")
+        return result
+
+    cutoff_date = datetime.utcnow() - timedelta(days=retention_days)
+    failed_cutoff = datetime.utcnow() - timedelta(hours=24)
+
+    for v in all_versions:
+        should_delete = False
+
+        # archived 且超过保留天数
+        if v.status == KBVersionStatus.ARCHIVED.value and v.created_at < cutoff_date:
+            if v.qdrant_collection not in keep_collections:
+                should_delete = True
+
+        # failed 且超过 24 小时
+        if v.status == KBVersionStatus.FAILED.value and v.created_at < failed_cutoff:
+            if v.qdrant_collection not in keep_collections:
+                should_delete = True
+
+        if not should_delete:
+            continue
+
+        # 删除 Qdrant collection
+        if v.qdrant_collection and v.qdrant_collection in qdrant_collections:
+            try:
+                client.delete_collection(v.qdrant_collection)
+                result["deleted_collections"] += 1
+                qdrant_collections.discard(v.qdrant_collection)
+            except Exception as e:
+                result["errors"].append(f"删除 collection {v.qdrant_collection}: {e}")
+                continue
+
+        # 删除 DB 记录
+        try:
+            db.delete(v)
+            result["deleted_records"] += 1
+        except Exception as e:
+            result["errors"].append(f"删除记录 {v.id}: {e}")
+
+    db.commit()
+    print(f"[KB-Cleanup] Deleted {result['deleted_collections']} collections, "
+          f"{result['deleted_records']} records")
+    return result
+
+
+# ==================== 构建管理 ====================
+
+def cancel_build(db: DBSession, version_id: int) -> KnowledgeBaseVersion:
+    """取消正在构建的版本"""
+    from app.services.qdrant_sync import _get_qdrant_client
+
+    kbv = get_kb_version(db, version_id)
+    if not kbv:
+        raise ValueError("版本不存在")
+    if kbv.status != KBVersionStatus.BUILDING.value:
+        raise ValueError("只能取消构建中的版本")
+
+    # 发送取消信号
+    with _cancel_lock:
+        event = _cancel_events.get(version_id)
+        if event is None:
+            event = threading.Event()
+            _cancel_events[version_id] = event
+        event.set()
+
+    # 删除部分 Qdrant collection
+    try:
+        client = _get_qdrant_client()
+        client.delete_collection(kbv.qdrant_collection)
+        print(f"[KB-Cancel] Deleted partial Qdrant collection: {kbv.qdrant_collection}")
+    except Exception as e:
+        print(f"[KB-Cancel] Failed to delete Qdrant collection: {e}")
+
+    kbv.status = KBVersionStatus.FAILED.value
+    kbv.error_message = "用户取消构建"
+    db.commit()
+    db.refresh(kbv)
+
+    # 清理取消事件
+    with _cancel_lock:
+        _cancel_events.pop(version_id, None)
+
+    return kbv
+
+
+def retry_build(db: DBSession, version_id: int) -> KnowledgeBaseVersion:
+    """重试失败的构建"""
+    kbv = get_kb_version(db, version_id)
+    if not kbv:
+        raise ValueError("版本不存在")
+    if kbv.status != KBVersionStatus.FAILED.value:
+        raise ValueError("只能重试失败状态的版本")
+
+    # 重置为 building 并重新构建
+    kbv.status = KBVersionStatus.BUILDING.value
+    kbv.error_message = None
+    db.commit()
+    db.refresh(kbv)
+
+    _start_build_background(kbv.id)
+    return kbv
+
+
+# ==================== 构建逻辑（内部） ====================
 
 def _start_build_background(version_id: int):
     """后台线程启动构建"""
+    with _cancel_lock:
+        _cancel_events[version_id] = threading.Event()
+
     thread = threading.Thread(
         target=_build_kb_version_task,
         args=(version_id,),
@@ -220,6 +506,7 @@ def _build_kb_version_task(version_id: int):
         # 构建完成
         kbv.status = KBVersionStatus.READY.value
         kbv.ready_at = datetime.utcnow()
+        kbv.error_message = None
         db.commit()
         print(f"[KB-Version] Built {kbv.version_name}: {kbv.chunk_count} chunks")
 
@@ -228,140 +515,70 @@ def _build_kb_version_task(version_id: int):
         try:
             kbv = db.query(KnowledgeBaseVersion).filter(KnowledgeBaseVersion.id == version_id).first()
             if kbv:
-                kbv.status = KBVersionStatus.BUILDING.value  # 保持 building 表示失败
+                kbv.status = KBVersionStatus.FAILED.value
+                kbv.error_message = str(e)[:500]
                 db.commit()
         except Exception:
             pass
     finally:
         db.close()
+        with _cancel_lock:
+            _cancel_events.pop(version_id, None)
 
 
 def _do_build(db: DBSession, kbv: KnowledgeBaseVersion, build_config: dict):
-    """执行实际的构建：从 knowledge_chunks 查询 → 写入 Qdrant"""
-    from app.services.qdrant_sync import _get_qdrant_client, _ensure_collection
-    from qdrant_client.models import PointStruct
-    from app.models.chat import KnowledgeChunk
-    from app.config import get_settings
+    """执行实际的构建：从 Qdrant source collection → 复制到版本 collection"""
+    from app.services.qdrant_sync import _get_qdrant_client, copy_to_version
 
-    settings = get_settings()
     client = _get_qdrant_client()
-    vector_size = settings.embedding_dim
     collection_name = kbv.qdrant_collection
 
-    # 创建目标 collection
-    _ensure_collection(client, collection_name, vector_size)
+    # 构建 Qdrant payload 过滤条件
+    filters = {}
 
-    # 构建查询
-    query = db.query(KnowledgeChunk).filter(KnowledgeChunk.embedding.isnot(None))
-
-    # 应用 build_config 过滤
     time_range = build_config.get("time_range")
     if time_range:
         if time_range.get("start"):
             try:
                 start_dt = datetime.fromisoformat(time_range["start"])
-                start_ts = int(start_dt.timestamp())
-                query = query.filter(KnowledgeChunk.start_time >= start_ts)
+                filters["time_start"] = int(start_dt.timestamp())
             except (ValueError, TypeError):
                 pass
         if time_range.get("end"):
             try:
                 end_dt = datetime.fromisoformat(time_range["end"])
-                end_ts = int(end_dt.timestamp())
-                query = query.filter(KnowledgeChunk.end_time <= end_ts)
+                filters["time_end"] = int(end_dt.timestamp())
             except (ValueError, TypeError):
                 pass
 
     min_quality = build_config.get("min_quality_score")
     if min_quality is not None:
-        query = query.filter(KnowledgeChunk.quality_score >= min_quality)
+        filters["min_quality_score"] = min_quality
 
     categories = build_config.get("categories")
     if categories:
-        query = query.filter(KnowledgeChunk.chunk_type.in_(categories))
+        filters["chunk_types"] = categories
 
-    chunks = query.all()
-    total = len(chunks)
+    # 获取取消事件
+    with _cancel_lock:
+        cancel_event = _cancel_events.get(kbv.id)
 
-    if total == 0:
-        kbv.chunk_count = 0
-        return
-
-    # 批量写入 Qdrant
-    batch_size = 100
-    points_buffer = []
-    upserted = 0
-
-    for i, chunk in enumerate(chunks):
-        try:
-            # 解析 embedding
-            raw = chunk.embedding
-            if isinstance(raw, str):
-                if not raw.strip():
-                    continue
-                vector = json.loads(raw)
-            elif isinstance(raw, list):
-                vector = raw
-            else:
-                vector = list(raw)
-
-            if not vector or len(vector) != vector_size:
-                continue
-
-            # 解析 keywords
-            keywords = chunk.keywords
-            if isinstance(keywords, str):
-                try:
-                    keywords = json.loads(keywords)
-                except Exception:
-                    keywords = []
-            if not isinstance(keywords, list):
-                keywords = []
-
-            payload = {
-                "content": chunk.content_block or "",
-                "topic": chunk.topic_summary or "",
-                "session_id": chunk.session_id or "",
-                "keywords": keywords,
-                "chunk_type": chunk.chunk_type or "chat",
-                "start_time": chunk.start_time,
-                "end_time": chunk.end_time,
-                "source": "kb_version",
-                "kb_version": kbv.version_name,
-            }
-
-            # ID 使用 chunk.id + 版本前缀偏移，避免与主 collection 冲突
-            point_id = int(chunk.id)
-
-            points_buffer.append(PointStruct(
-                id=point_id,
-                vector=vector,
-                payload=payload,
-            ))
-
-        except Exception as e:
-            if upserted == 0 and i < 5:
-                print(f"[KB-Version] Skip chunk {chunk.id}: {e}")
-
-        # 批量写入
-        if len(points_buffer) >= batch_size:
-            try:
-                client.upsert(collection_name=collection_name, points=points_buffer)
-                upserted += len(points_buffer)
-            except Exception as e:
-                print(f"[KB-Version] Upsert batch error: {e}")
-            points_buffer = []
-
-    # 写入剩余
-    if points_buffer:
-        try:
-            client.upsert(collection_name=collection_name, points=points_buffer)
-            upserted += len(points_buffer)
-        except Exception as e:
-            print(f"[KB-Version] Final batch error: {e}")
+    # 从 Qdrant source collection 复制到版本 collection
+    try:
+        upserted = copy_to_version(
+            version_collection=collection_name,
+            filters=filters if filters else None,
+            cancel_event=cancel_event,
+            client=client,
+        )
+    except Exception as e:
+        print(f"[KB-Version] Build error: {e}")
+        raise
 
     kbv.chunk_count = upserted
 
+
+# ==================== 增量更新（保留原逻辑） ====================
 
 def incremental_update_kb(
     db: DBSession,
@@ -369,12 +586,11 @@ def incremental_update_kb(
     doc_ids: List[int],
 ) -> KnowledgeBaseVersion:
     """
-    增量更新: 取已审批文档的 knowledge_chunks 写入对应 Qdrant collection。
+    增量更新: 从 Qdrant source collection 复制指定文档的 chunks 到版本 collection。
     用于文档审批通过后将新数据推送到已有 KB 版本。
     """
-    from app.services.qdrant_sync import _get_qdrant_client, _ensure_collection
-    from qdrant_client.models import PointStruct
-    from app.models.chat import KnowledgeChunk as KC
+    from app.services.qdrant_sync import _get_qdrant_client, _ensure_collection, copy_to_version
+    from qdrant_client.models import Filter, FieldCondition, MatchAny
     from app.config import get_settings
 
     kbv = db.query(KnowledgeBaseVersion).filter(
@@ -384,87 +600,49 @@ def incremental_update_kb(
     if not kbv:
         raise ValueError("只能对就绪状态的知识库版本进行增量更新")
 
-    # 查询指定文档的 chunks (chunk_type='document')
-    chunks = db.query(KC).filter(
-        KC.chunk_type == "document",
-        KC.source_ids.isnot(None),
-    ).all()
-
-    # 在 Python 层过滤属于指定 doc_ids 的 chunks
-    target_ids = set(str(did) for did in doc_ids)
-    matched = []
-    for c in chunks:
-        src = c.source_ids
-        if isinstance(src, str):
-            try:
-                src = json.loads(src)
-            except Exception:
-                src = []
-        if not isinstance(src, list):
-            continue
-        # source_ids 中可能包含这些 doc_id
-        if any(str(s) in target_ids for s in src):
-            matched.append(c)
-
-    if not matched:
-        return kbv
-
     settings = get_settings()
     client = _get_qdrant_client()
-    vector_size = settings.embedding_dim
-    collection_name = kbv.qdrant_collection
-    _ensure_collection(client, collection_name, vector_size)
+    _ensure_collection(client, kbv.qdrant_collection, settings.embedding_dim)
 
-    batch_size = 100
-    points_buffer = []
+    # 从 source collection 复制 document 类型的 chunks
+    # 用 session_id 过滤（格式为 doc:{file_hash}），匹配相关文档
+    from app.models.chat import IngestedDocument
+    docs = db.query(IngestedDocument).filter(IngestedDocument.id.in_(doc_ids)).all()
+    doc_hashes = [d.file_hash for d in docs]
+
+    if not doc_hashes:
+        return kbv
+
+    # 逐个文档从 source 复制到版本 collection
     new_count = 0
+    from qdrant_client.models import PointStruct
 
-    for chunk in matched:
-        try:
-            raw = chunk.embedding
-            if isinstance(raw, str):
-                if not raw.strip():
-                    continue
-                vector = json.loads(raw)
-            elif isinstance(raw, list):
-                vector = raw
-            else:
-                continue
+    for file_hash in doc_hashes:
+        session_filter = {"session_id": f"doc:{file_hash}"}
+        # 使用 copy_to_version 但追加已有 collection（不是新建）
+        # 遍历 source 中匹配的点
+        for points_batch in scroll_source(filters=session_filter, batch_size=100, client=client):
+            # 改写 payload，标记来源
+            version_points = []
+            for p in points_batch:
+                payload = dict(p.payload or {})
+                payload["source"] = "incremental_update"
+                payload["kb_version"] = kbv.version_name
+                version_points.append(PointStruct(
+                    id=p.id,
+                    vector=p.vector,
+                    payload=payload,
+                ))
+            if version_points:
+                client.upsert(collection_name=kbv.qdrant_collection, points=version_points)
+                new_count += len(version_points)
 
-            if not vector or len(vector) != vector_size:
-                continue
-
-            point_id = int(chunk.id)
-            payload = {
-                "chunk_id": chunk.id,
-                "content": chunk.content_block or "",
-                "topic": chunk.topic_summary or "",
-                "source": "incremental_update",
-                "kb_version": kbv.version_name,
-            }
-            points_buffer.append(PointStruct(id=point_id, vector=vector, payload=payload))
-        except Exception as e:
-            print(f"[KB-Version] Incremental skip chunk {chunk.id}: {e}")
-
-        if len(points_buffer) >= batch_size:
-            try:
-                client.upsert(collection_name=collection_name, points=points_buffer)
-                new_count += len(points_buffer)
-            except Exception as e:
-                print(f"[KB-Version] Incremental batch error: {e}")
-            points_buffer = []
-
-    if points_buffer:
-        try:
-            client.upsert(collection_name=collection_name, points=points_buffer)
-            new_count += len(points_buffer)
-        except Exception as e:
-            print(f"[KB-Version] Incremental final batch error: {e}")
+    from app.services.qdrant_sync import scroll_source
 
     kbv.chunk_count = (kbv.chunk_count or 0) + new_count
     kbv.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(kbv)
 
-    print(f"[KB-Version] Incremental update: {new_count} chunks added to {collection_name}")
+    print(f"[KB-Version] Incremental update: {new_count} chunks added to {kbv.qdrant_collection}")
     return kbv

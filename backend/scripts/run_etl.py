@@ -15,7 +15,7 @@ from app.services.etl import WeChatETL
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="AiWxChat ETL Data Import Tool")
+    parser = argparse.ArgumentParser(description="AIDataHub ETL Data Import Tool")
     parser.add_argument(
         "--clear-existing",
         action="store_true",
@@ -28,23 +28,12 @@ def main():
     args = parse_args()
 
     print("=" * 60)
-    print("AiWxChat ETL Data Import Tool")
+    print("AIDataHub ETL Data Import Tool")
     print("=" * 60)
     
     # Create database tables
     print("\n[Step 0] Creating database tables...")
     engine = get_engine()
-    
-    # 尝试启用 pgvector 扩展（仅 PostgreSQL 有效，SQLite 会跳过）
-    import sqlalchemy
-    try:
-        with engine.connect() as conn:
-            conn.execute(sqlalchemy.text("CREATE EXTENSION IF NOT EXISTS vector"))
-            conn.commit()
-            print("[INFO] pgvector extension enabled")
-    except Exception as e:
-        print(f"[INFO] pgvector extension skipped (non-PostgreSQL or not available): {e}")
-        
     Base.metadata.create_all(bind=engine)
     print("[INFO] Database tables created")
     

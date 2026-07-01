@@ -1,12 +1,22 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Database, Plus, Archive, RefreshCw, Clock, CheckCircle2, Rocket, Star } from 'lucide-react'
+import {
+  Database, Plus, Archive, RefreshCw, Clock, CheckCircle2, Rocket, Star,
+  RotateCcw, Trash2, XCircle, History, AlertTriangle, X, ChevronRight,
+} from 'lucide-react'
 import { cn } from '../../utils'
 import { useToast } from '../../contexts/ToastContext'
-import api from '../../api'
+import { useAuth } from '../../contexts/AuthContext'
+import api, {
+  type PromoteHistoryItem,
+  createKBVersion, archiveKBVersion, promoteKBVersion,
+  rollbackKBVersion, deleteKBVersion, retryKBVersion,
+  cancelKBVersion, getPromoteHistory, cleanupKBVersions,
+} from '../../api'
 
 interface KBVersion {
   id: number; version_name: string; description?: string; snapshot_type: string;
   chunk_count: number; build_config?: any; status: string; is_production: boolean;
+  error_message?: string;
   qdrant_collection?: string;
   created_by?: string; created_at: string; ready_at?: string;
 }
@@ -15,10 +25,18 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }>
   building: { label: '构建中', color: 'bg-yellow-500/20 text-yellow-400', icon: Clock },
   ready: { label: '就绪', color: 'bg-green-500/20 text-green-400', icon: CheckCircle2 },
   archived: { label: '已归档', color: 'bg-gray-500/20 text-gray-400', icon: Archive },
+  failed: { label: '失败', color: 'bg-red-500/20 text-red-400', icon: XCircle },
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  promote: '发布上线',
+  rollback: '回滚',
 }
 
 export default function KBVersionPanel() {
   const { showSuccess, showError } = useToast()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
 
   const [versions, setVersions] = useState<KBVersion[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -26,6 +44,8 @@ export default function KBVersionPanel() {
   const [_loading, setLoading] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [filterStatus, setFilterStatus] = useState('')
+  const [showHistory, setShowHistory] = useState(false)
+  const [history, setHistory] = useState<PromoteHistoryItem[]>([])
 
   const [form, setForm] = useState({
     version_name: '', description: '',
@@ -54,8 +74,16 @@ export default function KBVersionPanel() {
     } catch { /* ignore */ }
   }, [selectedId])
 
+  const loadHistory = useCallback(async () => {
+    try {
+      const items = await getPromoteHistory()
+      setHistory(items)
+    } catch { /* ignore */ }
+  }, [])
+
   useEffect(() => { loadVersions() }, [loadVersions])
   useEffect(() => { loadStats() }, [loadStats])
+  useEffect(() => { if (showHistory) loadHistory() }, [showHistory, loadHistory])
 
   // 自动刷新 building 状态
   useEffect(() => {
@@ -74,7 +102,7 @@ export default function KBVersionPanel() {
       if (form.min_quality_score) build_config.min_quality_score = form.min_quality_score
       if (form.categories.length > 0) build_config.categories = form.categories
 
-      await api.post('/eval/kb-versions', {
+      await createKBVersion({
         version_name: form.version_name, description: form.description, build_config,
       })
       showSuccess('知识库版本创建成功，开始后台构建')
@@ -86,7 +114,7 @@ export default function KBVersionPanel() {
 
   const handleArchive = async (id: number) => {
     try {
-      await api.post(`/eval/kb-versions/${id}/archive`)
+      await archiveKBVersion(id)
       showSuccess('已归档'); loadVersions()
     } catch (e: any) { showError(e.response?.data?.detail || '归档失败') }
   }
@@ -94,9 +122,51 @@ export default function KBVersionPanel() {
   const handlePromote = async (id: number) => {
     if (!confirm('确定将此版本发布到线上生产环境吗？线上客服项目将立即使用此知识库版本。')) return
     try {
-      await api.post(`/eval/kb-versions/${id}/promote`)
-      showSuccess('已发布到线上！'); loadVersions()
+      await promoteKBVersion(id)
+      showSuccess('已发布到线上！'); loadVersions(); loadHistory()
     } catch (e: any) { showError(e.response?.data?.detail || '发布失败') }
+  }
+
+  const handleRollback = async (id: number) => {
+    const v = versions.find(x => x.id === id)
+    if (!confirm(`确定回滚到版本「${v?.version_name || id}」吗？线上客服项目将立即切换到此版本。`)) return
+    try {
+      await rollbackKBVersion(id)
+      showSuccess('已回滚！'); loadVersions(); loadHistory()
+    } catch (e: any) { showError(e.response?.data?.detail || '回滚失败') }
+  }
+
+  const handleDelete = async (id: number) => {
+    const v = versions.find(x => x.id === id)
+    if (!confirm(`确定删除版本「${v?.version_name || id}」吗？此操作不可撤销，对应的 Qdrant 集合也将被删除。`)) return
+    try {
+      await deleteKBVersion(id)
+      showSuccess('已删除'); setSelectedId(null); loadVersions()
+    } catch (e: any) { showError(e.response?.data?.detail || '删除失败') }
+  }
+
+  const handleRetry = async (id: number) => {
+    try {
+      await retryKBVersion(id)
+      showSuccess('已开始重试构建'); loadVersions()
+    } catch (e: any) { showError(e.response?.data?.detail || '重试失败') }
+  }
+
+  const handleCancel = async (id: number) => {
+    if (!confirm('确定取消此构建吗？')) return
+    try {
+      await cancelKBVersion(id)
+      showSuccess('已取消'); loadVersions()
+    } catch (e: any) { showError(e.response?.data?.detail || '取消失败') }
+  }
+
+  const handleCleanup = async () => {
+    if (!confirm('确定清理旧版本吗？这将删除过期归档和失败版本的 Qdrant 集合及数据库记录。\n\n默认保留最近 3 个非生产版本和 30 天内的归档版本。')) return
+    try {
+      const result = await cleanupKBVersions(30, 3)
+      showSuccess(`清理完成：删除 ${result.deleted_collections} 个集合, ${result.deleted_records} 条记录`)
+      loadVersions()
+    } catch (e: any) { showError(e.response?.data?.detail || '清理失败') }
   }
 
   const selected = versions.find(v => v.id === selectedId)
@@ -113,13 +183,26 @@ export default function KBVersionPanel() {
               <option value="building">构建中</option>
               <option value="ready">就绪</option>
               <option value="archived">已归档</option>
+              <option value="failed">失败</option>
             </select>
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={() => setShowForm(true)}
-              className="p-1.5 text-accent-primary hover:bg-accent-primary/10 rounded"
-              title="创建知识库版本"
-            ><Plus size={16} /></button>
+            {isAdmin && (
+              <button onClick={() => setShowForm(true)}
+                className="p-1.5 text-accent-primary hover:bg-accent-primary/10 rounded"
+                title="创建知识库版本"
+              ><Plus size={16} /></button>
+            )}
+            <button onClick={() => setShowHistory(!showHistory)}
+              className={cn('p-1.5 rounded hover:bg-dark-700', showHistory ? 'text-accent-primary' : 'text-gray-400 hover:text-white')}
+              title="上线历史"
+            ><History size={14} /></button>
+            {isAdmin && (
+              <button onClick={handleCleanup}
+                className="p-1.5 text-gray-400 hover:text-amber-400 rounded hover:bg-dark-700"
+                title="清理旧版本"
+              ><AlertTriangle size={14} /></button>
+            )}
             <button onClick={loadVersions} className="p-1.5 text-gray-400 hover:text-white rounded hover:bg-dark-700"><RefreshCw size={14} /></button>
           </div>
         </div>
@@ -165,6 +248,11 @@ export default function KBVersionPanel() {
                     <Rocket size={14} /> 线上生产版本
                   </span>
                 )}
+                {selected.status === 'failed' && selected.error_message && (
+                  <span className="px-2 py-1 rounded-lg text-xs bg-red-500/10 text-red-400 border border-red-500/20 max-w-xs truncate" title={selected.error_message}>
+                    错误: {selected.error_message.slice(0, 60)}
+                  </span>
+                )}
               </div>
               {selected.description && <p className="text-sm text-gray-400 mt-1">{selected.description}</p>}
             </div>
@@ -197,20 +285,93 @@ export default function KBVersionPanel() {
               {selected.ready_at && ` · 就绪时间: ${new Date(selected.ready_at).toLocaleString()}`}
             </div>
 
-            <div className="flex items-center gap-3">
-              {selected.status === 'ready' && (
-                <button onClick={() => handlePromote(selected.id)}
-                  className="px-4 py-2 text-sm bg-amber-500/20 text-amber-400 hover:bg-amber-500/30 border border-amber-500/30 rounded-lg flex items-center gap-2">
-                  <Rocket size={14} /> 发布上线
-                </button>
-              )}
-              {selected.status === 'ready' && (
-                <button onClick={() => handleArchive(selected.id)}
-                  className="px-4 py-2 text-sm bg-gray-600/20 text-gray-400 hover:bg-gray-600/30 rounded-lg flex items-center gap-2">
-                  <Archive size={14} /> 归档此版本
-                </button>
-              )}
-            </div>
+            {/* Action buttons */}
+            {isAdmin && (
+              <div className="flex items-center gap-3 flex-wrap">
+                {selected.status === 'ready' && !selected.is_production && (
+                  <>
+                    <ActionBtn onClick={() => handlePromote(selected.id)} color="amber" icon={<Rocket size={14} />}>
+                      发布上线
+                    </ActionBtn>
+                    <ActionBtn onClick={() => handleArchive(selected.id)} color="gray" icon={<Archive size={14} />}>
+                      归档此版本
+                    </ActionBtn>
+                    <ActionBtn onClick={() => handleDelete(selected.id)} color="red" icon={<Trash2 size={14} />}>
+                      删除
+                    </ActionBtn>
+                  </>
+                )}
+                {selected.status === 'failed' && (
+                  <>
+                    <ActionBtn onClick={() => handleRetry(selected.id)} color="green" icon={<RefreshCw size={14} />}>
+                      重试构建
+                    </ActionBtn>
+                    <ActionBtn onClick={() => handleDelete(selected.id)} color="red" icon={<Trash2 size={14} />}>
+                      删除
+                    </ActionBtn>
+                  </>
+                )}
+                {selected.status === 'building' && (
+                  <ActionBtn onClick={() => handleCancel(selected.id)} color="red" icon={<XCircle size={14} />}>
+                    取消构建
+                  </ActionBtn>
+                )}
+                {selected.status === 'archived' && !selected.is_production && (
+                  <>
+                    <ActionBtn onClick={() => handleRollback(selected.id)} color="amber" icon={<RotateCcw size={14} />}>
+                      回滚到此版本
+                    </ActionBtn>
+                    <ActionBtn onClick={() => handleDelete(selected.id)} color="red" icon={<Trash2 size={14} />}>
+                      删除
+                    </ActionBtn>
+                  </>
+                )}
+                {selected.is_production && selected.status === 'ready' && (
+                  <span className="text-xs text-gray-500 italic">上线版本不可归档或删除</span>
+                )}
+              </div>
+            )}
+
+            {/* Promote History */}
+            {showHistory && (
+              <div className="bg-dark-800/50 border border-dark-700 rounded-xl p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-sm font-medium text-white flex items-center gap-2">
+                    <History size={14} /> 上线历史
+                  </h3>
+                  <button onClick={() => setShowHistory(false)} className="text-gray-500 hover:text-white">
+                    <X size={14} />
+                  </button>
+                </div>
+                {history.length === 0 ? (
+                  <p className="text-xs text-gray-500 py-2">暂无上线记录</p>
+                ) : (
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                    {history
+                      .filter(h => !selectedId || h.version_id === selectedId)
+                      .map(h => (
+                        <div key={h.id} className="flex items-center gap-2 text-xs text-gray-400 bg-dark-900/50 rounded-lg px-3 py-2">
+                          <span className={cn(
+                            'px-1.5 py-0.5 rounded text-[10px]',
+                            h.action_type === 'promote' ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/20 text-blue-400'
+                          )}>
+                            {ACTION_LABELS[h.action_type] || h.action_type}
+                          </span>
+                          <span className="font-mono text-white">{h.version_name}</span>
+                          {h.previous_version_id && (
+                            <>
+                              <ChevronRight size={10} className="text-gray-600" />
+                              <span className="text-gray-600">← 来自上一版本</span>
+                            </>
+                          )}
+                          <span className="ml-auto text-gray-600">{h.performed_by}</span>
+                          <span className="text-gray-600">{h.performed_at ? new Date(h.performed_at).toLocaleString() : ''}</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center text-gray-600">
@@ -270,4 +431,21 @@ function StatCard({ label, value }: { label: string; value: any }) {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><label className="text-xs text-gray-500 mb-1 block">{label}</label>{children}</div>
+}
+
+function ActionBtn({ onClick, color, icon, children }: {
+  onClick: () => void; color: 'amber' | 'green' | 'gray' | 'red'; icon: React.ReactNode; children: React.ReactNode
+}) {
+  const colorMap = {
+    amber: 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30 border-amber-500/30',
+    green: 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border-green-500/30',
+    gray: 'bg-gray-600/20 text-gray-400 hover:bg-gray-600/30 border-gray-600/30',
+    red: 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border-red-500/30',
+  }
+  return (
+    <button onClick={onClick}
+      className={cn('px-4 py-2 text-sm rounded-lg flex items-center gap-2 border', colorMap[color])}>
+      {icon} {children}
+    </button>
+  )
 }

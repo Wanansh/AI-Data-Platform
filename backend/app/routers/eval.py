@@ -541,7 +541,7 @@ def promote_kb_version(
 ):
     """发布知识库版本到线上生产环境（切换 Qdrant alias）"""
     try:
-        return kb_svc.promote_to_production(db, version_id)
+        return kb_svc.promote_to_production(db, version_id, performed_by=user.nickname or user.username)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -555,6 +555,80 @@ def get_kb_version_stats(
         return kb_svc.get_kb_version_stats(db, version_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+# --- 新增：回滚、删除、重试、取消、历史、清理 ---
+
+@router.post("/kb-versions/{version_id}/rollback", response_model=KBVersionResponse)
+def rollback_kb_version(
+    version_id: int,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """回滚到指定历史版本（重新发布为生产版本）"""
+    try:
+        return kb_svc.rollback_to_version(db, version_id, performed_by=user.nickname or user.username)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/kb-versions/{version_id}")
+def delete_kb_version(
+    version_id: int,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """删除知识库版本（数据库记录 + Qdrant collection）"""
+    try:
+        return kb_svc.delete_kb_version(db, version_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/kb-versions/{version_id}/retry", response_model=KBVersionResponse)
+def retry_kb_build(
+    version_id: int,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """重试失败的构建"""
+    try:
+        return kb_svc.retry_build(db, version_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/kb-versions/{version_id}/cancel", response_model=KBVersionResponse)
+def cancel_kb_build(
+    version_id: int,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """取消正在构建的版本"""
+    try:
+        return kb_svc.cancel_build(db, version_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/kb-versions/promote-history")
+def get_promote_history_route(
+    version_id: Optional[int] = Query(None),
+    db: DBSession = Depends(get_db),
+):
+    """获取发布/回滚历史"""
+    return kb_svc.get_promote_history(db, version_id=version_id)
+
+
+@router.post("/kb-versions/cleanup")
+def cleanup_kb_versions_route(
+    retention_days: int = Query(30, ge=1, le=365),
+    keep_last_n: int = Query(3, ge=1, le=20),
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """清理旧的 Qdrant 集合和数据库记录"""
+    return kb_svc.cleanup_kb_versions(db, retention_days=retention_days, keep_last_n=keep_last_n)
 
 
 # ==================== 任务编排 ====================

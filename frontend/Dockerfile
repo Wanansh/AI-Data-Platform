@@ -1,4 +1,4 @@
-# AiWxChat Frontend Dockerfile
+# AIDataHub Frontend Dockerfile
 # 构建阶段
 FROM node:20-alpine AS builder
 

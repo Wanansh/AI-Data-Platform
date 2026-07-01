@@ -146,7 +146,7 @@ def search_sessions(
         query = query.filter(Session.is_chatroom == False)
 
     sessions = query.limit(limit).all()
-    
+
     return [
         {
             "session_id": s.session_id,
@@ -156,3 +156,31 @@ def search_sessions(
         }
         for s in sessions
     ]
+
+
+@router.get("/semantic")
+def semantic_search(
+    q: str = Query(..., min_length=1, description="搜索查询文本"),
+    limit: int = Query(10, ge=1, le=50),
+    chunk_type: Optional[str] = Query(None, description="chunk 类型: chat/labeled/document"),
+    session_id: Optional[str] = Query(None, description="按会话过滤"),
+    db: DBSession = Depends(get_db),
+):
+    """
+    语义搜索：基于 Qdrant 向量检索知识库。
+    返回最相关的知识分块，labeled 类型自动获得 1.2x 加权。
+    """
+    from app.services.knowledge import SemanticSearch
+
+    search_svc = SemanticSearch(db)
+    results = search_svc.search(
+        query=q,
+        limit=limit,
+        session_id=session_id,
+        chunk_type=chunk_type,
+    )
+    return {
+        "query": q,
+        "total": len(results),
+        "results": results,
+    }

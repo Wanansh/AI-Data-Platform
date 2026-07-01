@@ -37,11 +37,11 @@ interface CustomDataStats {
 }
 
 const CATEGORIES = [
-  { id: 'sales', name: '销售话术' },
-  { id: 'course', name: '课程咨询' },
-  { id: 'objection', name: '异议处理' },
-  { id: 'closing', name: '成交转化' },
-  { id: 'followup', name: '客户跟进' },
+  { id: 'sales', name: '业务沟通' },
+  { id: 'course', name: '业务咨询' },
+  { id: 'objection', name: '问题处理' },
+  { id: 'closing', name: '转化闭环' },
+  { id: 'followup', name: '客户服务' },
   { id: 'qa', name: '问答' },
   { id: 'knowledge', name: '知识分享' },
   { id: 'casual', name: '闲聊' },

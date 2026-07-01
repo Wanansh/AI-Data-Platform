@@ -31,7 +31,7 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: 123456
-      POSTGRES_DB: aiwxchat
+      POSTGRES_DB: aidatahub
     ports:
       - "5432:5432"
 ```

@@ -1,10 +1,17 @@
 import { useState } from 'react'
-import { Database, Layers } from 'lucide-react'
+import { Database, Layers, Search } from 'lucide-react'
 import { cn } from '../utils'
 import KBVersionPanel from './knowledge/KBVersionPanel'
 import PipelinePanel from './knowledge/PipelinePanel'
+import SemanticSearchPanel from './knowledge/SemanticSearchPanel'
 
-type SubTab = 'versions' | 'pipeline'
+const TABS: { key: SubTab; label: string; icon: typeof Database }[] = [
+  { key: 'versions', label: '版本管理', icon: Database },
+  { key: 'pipeline', label: '管道概览', icon: Layers },
+  { key: 'search', label: '语义搜索', icon: Search },
+]
+
+type SubTab = 'versions' | 'pipeline' | 'search'
 
 export default function KnowledgeBaseView() {
   const [tab, setTab] = useState<SubTab>('versions')
@@ -16,13 +23,10 @@ export default function KnowledgeBaseView() {
         <Database className="text-accent-primary" size={22} />
         <div>
           <h1 className="text-lg font-bold text-white">知识库管理</h1>
-          <p className="text-[10px] text-gray-500">版本快照 · 管道可视化 · 增量更新</p>
+          <p className="text-[10px] text-gray-500">版本快照 · 管道可视化 · 语义搜索</p>
         </div>
         <div className="ml-auto flex items-center gap-1">
-          {[
-            { key: 'versions' as const, label: '版本管理', icon: Database },
-            { key: 'pipeline' as const, label: '管道概览', icon: Layers },
-          ].map(t => (
+          {TABS.map(t => (
             <button key={t.key} onClick={() => setTab(t.key)}
               className={cn('px-3 py-1.5 text-xs rounded-lg flex items-center gap-1.5 transition-colors',
                 tab === t.key ? 'bg-accent-primary/15 text-accent-primary' : 'text-gray-400 hover:text-white hover:bg-dark-800')}>
@@ -34,7 +38,7 @@ export default function KnowledgeBaseView() {
 
       {/* Content */}
       <div className="flex-1 overflow-hidden">
-        {tab === 'versions' ? <KBVersionPanel /> : <PipelinePanel />}
+        {tab === 'versions' ? <KBVersionPanel /> : tab === 'pipeline' ? <PipelinePanel /> : <SemanticSearchPanel />}
       </div>
     </div>
   )

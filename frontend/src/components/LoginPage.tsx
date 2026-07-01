@@ -92,7 +92,7 @@ export default function LoginPage({ onClose, onSuccess, canClose = true }: Login
         <nav className="flex justify-between items-center px-8 py-6 w-full max-w-none bg-transparent">
           <div className="flex items-center gap-2 group cursor-pointer pointer-events-auto">
             <span className="material-symbols-outlined text-primary text-3xl" style={{ fontVariationSettings: "'FILL' 1" }}>auto_awesome</span>
-            <span className="text-2xl font-bold tracking-tight text-[#dee5ff] dark:text-[#dee5ff] font-headline">AiWxChat</span>
+            <span className="text-2xl font-bold tracking-tight text-[#dee5ff] dark:text-[#dee5ff] font-headline">AIDataHub</span>
           </div>
           <div className="hidden md:flex items-center gap-8 pointer-events-auto">
             <a className={`text-[#bdc2ff] font-semibold font-body text-sm transition-colors duration-300 cursor-pointer ${isLogin ? 'text-[#bdc2ff]' : 'text-[#91aaeb]'}`} onClick={() => setIsLogin(true)}>登录</a>
@@ -112,7 +112,7 @@ export default function LoginPage({ onClose, onSuccess, canClose = true }: Login
             <div className="space-y-4">
               <span className="inline-block px-3 py-1 rounded-full bg-primary-container/30 border border-primary/20 text-primary text-[10px] font-bold tracking-widest uppercase">智能架构</span>
               <h1 className="text-5xl font-extrabold font-headline leading-tight tracking-tight text-gradient">用 AI 赋能销售。<br />将聊天记录转化为销售利器。</h1>
-              <p className="text-on-surface-variant text-lg font-body max-w-md leading-relaxed">为高效转化和深度数据洞察而生的夜间建筑师工作空间。</p>
+              <p className="text-on-surface-variant text-lg font-body max-w-md leading-relaxed">企业级 AI 数据中台，驱动智能决策与高效协作。</p>
             </div>
             <div className="flex items-center gap-6 pt-8">
               <div className="flex -space-x-3">
@@ -120,7 +120,7 @@ export default function LoginPage({ onClose, onSuccess, canClose = true }: Login
                 <img alt="User" className="w-10 h-10 rounded-xl border-2 border-surface-container-lowest" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDYyzVYlts4ACRwVPmYTT9U5ss0KsMGSITyelt1Is8u0Y1ENsf663tE58jQVhz4vKR4X1IAObb7ebb5fE9hDitte_ipN0o3VszLs702kADbK3BssYJZhy80b61fRwtUJMssirerq8ftK3l_qdwSD7cVa4nEZiK79CAV0id3qEwVxDNRec2zo4eYUuN1tKG3VjtlMfDX6lxgblkR8qMY709lXH-hufAvUHaj7AAcb6Ka79QqFBIEqsdDhLTgCZW7rddOolMmICMQ9w" />
                 <img alt="User" className="w-10 h-10 rounded-xl border-2 border-surface-container-lowest" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDmiVEN89Nbd_OBeW2wYYaiQrI9bKJ5D_pjIWoE6y-I7dLJlZnQgD_zDEN7axPR6RbnqEz9VPtJ8ardHrWWN6ujXAXvkgCj1DksEGtzIymw1ELFLuugnA2l9xx7rDQ1_9lbVEngSR8lBS9qvCetcAYVnR8v76k2Ro6UNScg1hDJfXg08SLABjwWxgAu3Lralxcpq926Ws4jGmtyk7yvu7ARv23CxnWyDzCKspllRX0fl3PdImPmeg_nBb3ZYapUjLz1jupKKP6qbQ" />
               </div>
-              <span className="text-sm text-on-surface-variant font-medium">已有 2,400+ 销售团队加入</span>
+              <span className="text-sm text-on-surface-variant font-medium">已有 2,400+ 企业团队使用</span>
             </div>
           </div>
         </section>
@@ -139,7 +139,7 @@ export default function LoginPage({ onClose, onSuccess, canClose = true }: Login
                 {isLogin ? '欢迎回来' : '创建账号'}
               </h2>
               <p className="text-on-surface-variant text-sm mt-1">
-                {isLogin ? '输入您的详细信息以访问工作空间' : '加入 AiWxChat 开始数据洞察之旅'}
+                {isLogin ? '输入您的详细信息以访问工作空间' : '加入 AIDataHub 开始数据洞察之旅'}
               </p>
             </div>
 
@@ -261,7 +261,7 @@ export default function LoginPage({ onClose, onSuccess, canClose = true }: Login
       {/* Footer Shell */}
       <footer className="fixed bottom-0 w-full z-40 hidden md:block pointer-events-none">
         <div className="flex justify-between items-center px-12 py-8 w-full bg-transparent">
-          <span className="text-[11px] font-medium font-body tracking-wide text-[#91aaeb]">© 2024 AiWxChat. 为夜间建筑师打造。</span>
+          <span className="text-[11px] font-medium font-body tracking-wide text-[#91aaeb]">© 2026 AIDataHub. AI 数据中台。</span>
           <div className="flex items-center gap-6 pointer-events-auto">
             <a className="text-[11px] font-medium font-body tracking-wide text-[#91aaeb] hover:text-[#bdc2ff] opacity-80 hover:opacity-100 transition-opacity" href="#">隐私政策</a>
             <a className="text-[11px] font-medium font-body tracking-wide text-[#91aaeb] hover:text-[#bdc2ff] opacity-80 hover:opacity-100 transition-opacity" href="#">服务条款</a>

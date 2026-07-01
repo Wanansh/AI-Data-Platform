@@ -19,25 +19,21 @@ class LabelStatus(str, enum.Enum):
 
 class DataCategory(str, enum.Enum):
     """数据分类"""
-    SALES = "sales"           # 销售话术
-    COURSE = "course"         # 课程咨询
-    OBJECTION = "objection"   # 异议处理
-    CLOSING = "closing"       # 成交转化
-    FOLLOWUP = "followup"     # 客户跟进
+    SALES = "sales"           # 业务沟通
+    COURSE = "course"         # 业务咨询
+    OBJECTION = "objection"   # 问题处理
+    CLOSING = "closing"       # 转化闭环
+    FOLLOWUP = "followup"     # 客户服务
     QA = "qa"                 # 问答
     KNOWLEDGE = "knowledge"   # 知识分享
     CASUAL = "casual"         # 闲聊
     JUNK = "junk"             # 垃圾数据
 
-# 尝试导入 PostgreSQL 特定类型，如果失败则使用通用类型
+# 尝试导入 PostgreSQL JSONB，如果失败则使用通用 JSON 类型
 try:
     from sqlalchemy.dialects.postgresql import JSONB
-    from pgvector.sqlalchemy import Vector
-    HAS_PGVECTOR = True
 except ImportError:
-    JSONB = JSON  # 使用通用 JSON 类型
-    Vector = None
-    HAS_PGVECTOR = False
+    from sqlalchemy import JSON as JSONB  # 降级使用通用 JSON 类型
 
 
 class Contact(Base):
@@ -85,7 +81,7 @@ class RawChat(Base):
     is_sender = Column(Boolean, default=False)  # 是否是自己发送
     timestamp = Column(BigInteger, nullable=False, index=True)  # 时间戳
     display_content = Column(Text)  # 显示内容 (如引用消息)
-    extra_data = Column(JSONB if HAS_PGVECTOR else JSON)  # 额外数据
+    extra_data = Column(JSONB)  # 额外数据
     source_db = Column(String(20))  # 来源数据库 (MSG0, MSG1 等)
     msg_server_id = Column(BigInteger, index=True)  # 微信服务器消息ID (MsgSvrID)，用于关联媒体文件
     voice_path = Column(String(300))  # 语音文件相对路径（如 Voice/xxx.mp3）
@@ -95,7 +91,7 @@ class RawChat(Base):
     status = Column(String(20), default='pending', index=True)  # pending/approved/rejected/edited
     clean_content = Column(Text)  # 清洗后的内容（人工修改后的内容）
     auto_category = Column(String(50))  # 自动分类（机器预测）
-    auto_flags = Column(JSONB if HAS_PGVECTOR else JSON)  # 自动标记 {sensitive, junk, incomplete, ...}
+    auto_flags = Column(JSONB)  # 自动标记 {sensitive, junk, incomplete, ...}
     reviewed_by = Column(String(100))  # 审核人
     reviewed_at = Column(DateTime)  # 审核时间
     
@@ -107,22 +103,20 @@ class RawChat(Base):
 
 
 class KnowledgeChunk(Base):
-    """知识库分块表"""
+    """知识库分块表（元数据，向量存储在 Qdrant）"""
     __tablename__ = "knowledge_chunks"
-    
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     topic_summary = Column(Text)  # AI 总结的主题
     content_block = Column(Text, nullable=False)  # 对话块内容
-    # 向量数据 - 使用 Text 存储 JSON 格式，兼容 SQLite
-    # PostgreSQL 使用 pgvector，维度根据模型调整 (384 for multilingual-MiniLM)
-    embedding = Column(Vector(1024) if HAS_PGVECTOR else Text)
-    source_ids = Column(JSONB if HAS_PGVECTOR else JSON)  # 来源消息ID列表
+    source_ids = Column(JSONB)  # 来源消息ID列表
     session_id = Column(String(100), index=True)  # 会话ID
     start_time = Column(BigInteger)  # 对话块开始时间
     end_time = Column(BigInteger)  # 对话块结束时间
-    keywords = Column(JSONB if HAS_PGVECTOR else JSON)  # 关键词列表
-    entities = Column(JSONB if HAS_PGVECTOR else JSON)  # 实体信息
+    keywords = Column(JSONB)  # 关键词列表
+    entities = Column(JSONB)  # 实体信息
     chunk_type = Column(String(50))  # 分块类型
+    quality_score = Column(Float)  # 质量评分 0-1
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -137,18 +131,18 @@ class LabeledConversation(Base):
     
     # 对话内容
     conversation_text = Column(Text, nullable=False)  # 原始对话文本
-    conversation_json = Column(JSONB if HAS_PGVECTOR else JSON)  # 结构化对话 [{role, content}]
+    conversation_json = Column(JSONB)  # 结构化对话 [{role, content}]
     
     # 来源信息
     session_id = Column(String(100), index=True)  # 来源会话
-    source_message_ids = Column(JSONB if HAS_PGVECTOR else JSON)  # 原始消息ID列表
+    source_message_ids = Column(JSONB)  # 原始消息ID列表
     start_time = Column(BigInteger)  # 对话开始时间
     end_time = Column(BigInteger)  # 对话结束时间
     
     # 自动标注（规则/AI）
     auto_category = Column(String(50))  # 自动分类
     auto_quality_score = Column(Float)  # 自动质量分 0-10
-    auto_flags = Column(JSONB if HAS_PGVECTOR else JSON)  # 自动标记 {sensitive, incomplete, ...}
+    auto_flags = Column(JSONB)  # 自动标记 {sensitive, incomplete, ...}
     
     # 人工标注
     human_category = Column(String(50))  # 人工分类
@@ -182,11 +176,11 @@ class StagingConversation(Base):
     # 对话内容
     original_text = Column(Text, nullable=False)  # 原始对话文本（未清洗）
     cleaned_text = Column(Text)  # 清洗后的对话文本
-    conversation_json = Column(JSONB if HAS_PGVECTOR else JSON)  # 结构化对话 [{role, content, msg_id}]
+    conversation_json = Column(JSONB)  # 结构化对话 [{role, content, msg_id}]
     
     # 来源信息
     session_id = Column(String(100), nullable=False, index=True)  # 会话ID
-    source_message_ids = Column(JSONB if HAS_PGVECTOR else JSON)  # 原始消息ID列表
+    source_message_ids = Column(JSONB)  # 原始消息ID列表
     start_time = Column(BigInteger)  # 对话开始时间
     end_time = Column(BigInteger)  # 对话结束时间
     
@@ -195,7 +189,7 @@ class StagingConversation(Base):
     auto_answer = Column(Text)  # 自动总结的答案
     auto_category = Column(String(50))  # 自动分类
     auto_quality_score = Column(Float)  # 自动质量分 0-10
-    auto_flags = Column(JSONB if HAS_PGVECTOR else JSON)  # 自动标记
+    auto_flags = Column(JSONB)  # 自动标记
     
     # 人工标注
     human_question = Column(Text)  # 人工修正的问题
@@ -228,7 +222,7 @@ class CustomConversation(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
 
     # 对话内容（结构化格式，必填）
-    conversation_json = Column(JSONB if HAS_PGVECTOR else JSON, nullable=False)  # [{role, content}]
+    conversation_json = Column(JSONB, nullable=False)  # [{role, content}]
 
     # 分类和质量
     category = Column(String(50), default='sales', index=True)  # 数据分类
@@ -240,7 +234,7 @@ class CustomConversation(Base):
     # 附加信息
     title = Column(String(200))  # 标题（可选，便于管理）
     description = Column(Text)  # 描述说明（可选）
-    tags = Column(JSONB if HAS_PGVECTOR else JSON)  # 标签列表（可选）
+    tags = Column(JSONB)  # 标签列表（可选）
 
     # 元数据
     source = Column(String(100))  # 数据来源标记（如：manual, imported, generated等）
@@ -271,14 +265,14 @@ class IngestedDocument(Base):
     # 持久化的管道中间产物
     parsed_content = Column(Text)
     cleaned_content = Column(Text)
-    parsed_metadata = Column(JSONB if HAS_PGVECTOR else JSON)
+    parsed_metadata = Column(JSONB)
     parsed_char_count = Column(Integer, default=0)
     cleaned_char_count = Column(Integer, default=0)
     # 管道追踪
     pipeline_stage = Column(String(30), default="uploaded")  # uploaded/parsing/cleaning/splitting/embedding/done/failed
     pipeline_progress = Column(Float, default=0.0)  # 0-100
     staging_status = Column(String(20), default="none")  # none/pending_review/approved/rejected
-    status_history = Column(JSONB if HAS_PGVECTOR else JSON, default=list)  # [{status, timestamp, message}]
+    status_history = Column(JSONB, default=list)  # [{status, timestamp, message}]
     last_checked_at = Column(DateTime)
     change_detected_at = Column(DateTime)
     previous_hash = Column(String(64))

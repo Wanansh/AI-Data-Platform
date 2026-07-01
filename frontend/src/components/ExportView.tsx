@@ -82,11 +82,11 @@ const QUALITIES = [
 ]
 
 const CATEGORIES = [
-  { id: 'sales', name: '销售话术', icon: '💰' },
-  { id: 'course', name: '课程咨询', icon: '🎓' },
-  { id: 'objection', name: '异议处理', icon: '🛡️' },
-  { id: 'closing', name: '成交转化', icon: '🎯' },
-  { id: 'followup', name: '客户跟进', icon: '📞' },
+  { id: 'sales', name: '业务沟通', icon: '💰' },
+  { id: 'course', name: '业务咨询', icon: '🎓' },
+  { id: 'objection', name: '问题处理', icon: '🛡️' },
+  { id: 'closing', name: '转化闭环', icon: '🎯' },
+  { id: 'followup', name: '客户服务', icon: '📞' },
   { id: 'qa', name: '问答', icon: '❓' },
   { id: 'knowledge', name: '知识分享', icon: '📚' },
   { id: 'casual', name: '闲聊', icon: '💬' },

@@ -2,12 +2,12 @@ services:
   # PostgreSQL 数据库 (带 pgvector 扩展)
   db:
     image: pgvector/pgvector:pg17
-    container_name: aiwxchat-db
+    container_name: aidatahub-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: 123456
-      POSTGRES_DB: aiwxchat
+      POSTGRES_DB: aidatahub
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/initdb:/docker-entrypoint-initdb.d:ro
@@ -24,12 +24,12 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: aiwxchat-backend
+    container_name: aidatahub-backend
     restart: unless-stopped
     env_file:
       - ./backend/.env
     environment:
-      DATABASE_URL: postgresql://postgres:123456@db:5432/aiwxchat
+      DATABASE_URL: postgresql://postgres:123456@db:5432/aidatahub
       WECHAT_DB_PATH: /data/wechat
       VOICE_FILE_PATH: /data/voice
       API_HOST: 0.0.0.0
@@ -51,7 +51,7 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: aiwxchat-frontend
+    container_name: aidatahub-frontend
     restart: unless-stopped
     ports:
       - "80:80"

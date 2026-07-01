@@ -1,6 +1,6 @@
 # 📊 微信数据管理与清洗导出系统架构
 
-> 本文档描述 AiWxChat 系统中微信聊天数据从原始 SQLite 导入、多阶段清洗标注、到最终导出为训练数据/RAG 知识库并上传 TOS 对接客服系统的完整链路。
+> 本文档描述 AIDataHub 系统中微信聊天数据从原始 SQLite 导入、多阶段清洗标注、到最终导出为训练数据/RAG 知识库并上传 TOS 对接客服系统的完整链路。
 
 ## 一、系统总览
 
@@ -152,7 +152,7 @@ staging_conversations (APPROVED) + custom_conversations
 │     过短(<4轮)丢弃 | 过长(>40轮)截断                                     │
 │                                                                        │
 │  ④ 分类system prompt注入                                                │
-│     sales → 懂小智销售人设 | objection → 异议化解人设 | ...              │
+│     sales → 小智销售人设 | objection → 异议化解人设 | ...              │
 └────────────────────────────────────────────────────────────────────────┘
                     │
         ┌───────────┼───────────┬───────────┬───────────┐
@@ -220,11 +220,11 @@ staging_conversations (APPROVED) + custom_conversations
 
 | 分类 | 说明 | 对应 System Prompt |
 |------|------|-------------------|
-| `sales` | 销售话术 | 懂小智销售人设（极简微信风格） |
-| `course` | 课程咨询 | 专业课程咨询师 |
-| `objection` | 异议处理 | 同理心化解异议 |
-| `closing` | 成交转化 | 把握成交时机 |
-| `followup` | 客户跟进 | 贴心客户服务 |
+| `sales` | 业务沟通 | 小智销售人设（极简微信风格） |
+| `course` | 业务咨询 | 专业业务咨询师 |
+| `objection` | 问题处理 | 同理心化解异议 |
+| `closing` | 转化闭环 | 把握成交时机 |
+| `followup` | 客户服务 | 贴心客户服务 |
 | `qa` | 问答 | 耐心解答顾问 |
 | `casual` | 闲聊 | 通常过滤 |
 | `junk` | 垃圾 | 丢弃 |
@@ -303,7 +303,7 @@ Step 3: 客服知识库导入
   └── 素材 RAG + 聊天 RAG + 手写 KB 三源合一
 
 Step 4: 验证
-  └── 客户提问 → RAG 检索 → 返回匹配的销售话术/案例
+  └── 客户提问 → RAG 检索 → 返回匹配的业务沟通/案例
 ```
 
 ## 五、知识库构建（向量检索）
@@ -376,7 +376,7 @@ WECHAT_DB_PATH=../Msg/Msg              # 微信数据库目录
 VOICE_FILE_PATH=../Msg/Voice            # 语音文件目录
 
 # ─── 数据库 ───
-DATABASE_URL=postgresql://user:pass@localhost:5432/aiwxchat
+DATABASE_URL=postgresql://user:pass@localhost:5432/aidatahub
 
 # ─── Embedding（向量化） ───
 EMBEDDING_MODEL=paraphrase-multilingual-MiniLM-L12-v2

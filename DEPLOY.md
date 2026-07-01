@@ -1,4 +1,4 @@
-# AiWxChat 部署指南
+# AIDataHub 部署指南
 
 ## 📋 前置条件
 
@@ -27,8 +27,8 @@ docker compose version
 
 ```bash
 cd /opt
-git clone https://gitee.com/leejersey/ai-wx-chat.git
-cd ai-wx-chat
+git clone https://gitee.com/leejersey/ai-data-hub.git
+cd ai-data-hub
 ```
 
 ### 2. 配置环境变量
@@ -64,16 +64,16 @@ TOS_BUCKET=your_bucket_name
 
 ```bash
 # 在服务器上创建目录
-mkdir -p /opt/ai-wx-chat/Msg/Msg
+mkdir -p /opt/ai-data-hub/Msg/Msg
 
 # 在本地电脑执行上传（替换为你的数据路径）
-rsync -avz --progress /path/to/Msg/Msg/ root@<SERVER_IP>:/opt/ai-wx-chat/Msg/Msg/
+rsync -avz --progress /path/to/Msg/Msg/ root@<SERVER_IP>:/opt/ai-data-hub/Msg/Msg/
 ```
 
 ### 4. 构建并启动
 
 ```bash
-cd /opt/ai-wx-chat
+cd /opt/ai-data-hub
 docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
@@ -115,9 +115,9 @@ curl -X POST http://localhost:8000/api/admin/etl
 
 | 服务 | 容器名 | 端口 | 镜像 |
 |------|--------|------|------|
-| 前端 | aiwxchat-frontend | 80 | node:20-alpine + nginx |
-| 后端 | aiwxchat-backend | 8000 | python:3.11-slim |
-| 数据库 | aiwxchat-db | 5432 | pgvector/pgvector:pg16 |
+| 前端 | aidatahub-frontend | 80 | node:20-alpine + nginx |
+| 后端 | aidatahub-backend | 8000 | python:3.11-slim |
+| 数据库 | aidatahub-db | 5432 | pgvector/pgvector:pg16 |
 
 ---
 
@@ -128,22 +128,22 @@ curl -X POST http://localhost:8000/api/admin/etl
 docker ps -a
 
 # 查看后端日志
-docker logs -f aiwxchat-backend
+docker logs -f aidatahub-backend
 
 # 重启单个服务
 docker compose restart backend
 
 # 更新代码并重新部署
-cd /opt/ai-wx-chat && git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+cd /opt/ai-data-hub && git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 # 只重建后端（不影响前端和数据库）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build backend
 
 # 进入数据库
-docker exec -it aiwxchat-db psql -U postgres -d aiwxchat
+docker exec -it aidatahub-db psql -U postgres -d aidatahub
 
 # 查看数据库表
-docker exec aiwxchat-db psql -U postgres -d aiwxchat -c "\dt"
+docker exec aidatahub-db psql -U postgres -d aidatahub -c "\dt"
 
 # 清理 Docker 缓存
 docker system prune -a -f
@@ -176,13 +176,13 @@ curl -X POST http://localhost:8000/api/admin/etl
 ### Q: 如何备份数据库？
 
 ```bash
-docker exec aiwxchat-db pg_dump -U postgres aiwxchat > backup_$(date +%Y%m%d).sql
+docker exec aidatahub-db pg_dump -U postgres aidatahub > backup_$(date +%Y%m%d).sql
 ```
 
 ### Q: 如何恢复数据库？
 
 ```bash
-cat backup_20260324.sql | docker exec -i aiwxchat-db psql -U postgres -d aiwxchat
+cat backup_20260324.sql | docker exec -i aidatahub-db psql -U postgres -d aidatahub
 ```
 
 ---

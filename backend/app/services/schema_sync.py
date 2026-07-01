@@ -148,3 +148,63 @@ def ensure_knowledge_base_version_production_column(engine) -> list[str]:
         except Exception as e:
             print(f"[schema_sync] Failed to add is_production to knowledge_base_versions: {e}")
             return []
+
+
+def ensure_kb_version_failed_fields(engine) -> list[str]:
+    """为 knowledge_base_versions 表补齐 error_message 字段。"""
+    inspector = inspect(engine)
+    if 'knowledge_base_versions' not in inspector.get_table_names():
+        return []
+
+    existing_columns = [col['name'] for col in inspector.get_columns('knowledge_base_versions')]
+    added = []
+
+    if 'error_message' not in existing_columns:
+        with engine.connect() as conn:
+            try:
+                conn.execute(text("ALTER TABLE knowledge_base_versions ADD COLUMN IF NOT EXISTS error_message TEXT"))
+                conn.commit()
+                added.append('error_message')
+            except Exception as e:
+                print(f"[schema_sync] Failed to add error_message: {e}")
+
+    return added
+
+
+def ensure_pgvector_removed(engine) -> list[str]:
+    """迁移：去掉 pgvector，删除 embedding 列、补充 quality_score 列。"""
+    inspector = inspect(engine)
+    if 'knowledge_chunks' not in inspector.get_table_names():
+        return []
+
+    existing_columns = [col['name'] for col in inspector.get_columns('knowledge_chunks')]
+    result = []
+
+    with engine.connect() as conn:
+        try:
+            conn.execute(text("SET LOCAL lock_timeout = '3s'"))
+        except Exception:
+            pass
+
+        # 删除 embedding 列
+        if 'embedding' in existing_columns:
+            try:
+                conn.execute(text("ALTER TABLE knowledge_chunks DROP COLUMN IF EXISTS embedding"))
+                conn.commit()
+                result.append('-embedding')
+                print("[schema_sync] Dropped embedding column from knowledge_chunks (migrated to Qdrant)")
+            except Exception as e:
+                print(f"[schema_sync] Failed to drop embedding column: {e}")
+                conn.rollback()
+
+        # 补充 quality_score 列
+        if 'quality_score' not in existing_columns:
+            try:
+                conn.execute(text("ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS quality_score FLOAT"))
+                conn.commit()
+                result.append('+quality_score')
+            except Exception as e:
+                print(f"[schema_sync] Failed to add quality_score: {e}")
+                conn.rollback()
+
+    return result

@@ -13,6 +13,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session as DBSession
 
 from app.models.database import get_db
+from app.models.user import User
+from app.deps import get_current_user, require_admin
 from app.services.qdrant_sync import (
     check_qdrant_configured,
     check_qdrant_connection,
@@ -35,7 +37,7 @@ class SyncConfig(BaseModel):
 
 
 @router.get("/qdrant/status")
-def qdrant_status():
+def qdrant_status(user: User = Depends(get_current_user)):
     """
     检查远程 Qdrant 连接状态和集合信息
     用于前端展示同步目标状态
@@ -54,6 +56,7 @@ def qdrant_status():
 def start_sync(
     config: SyncConfig,
     db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
 ):
     """
     启动同步任务（后台执行）
@@ -73,9 +76,8 @@ def start_sync(
     from app.models.chat import KnowledgeChunk, StagingConversation, CustomConversation
 
     if config.mode == "chunks":
-        total = db.query(KnowledgeChunk).filter(
-            KnowledgeChunk.embedding.isnot(None)
-        ).count()
+        # chunks 模式已弃用：数据现已直接写入 Qdrant source collection，无需从 DB 同步
+        total = db.query(KnowledgeChunk).count()
     else:
         total = db.query(StagingConversation).filter(
             StagingConversation.status == "approved"
@@ -153,7 +155,7 @@ def start_sync(
 
 
 @router.get("/qdrant/progress/{task_id}")
-def sync_progress(task_id: str):
+def sync_progress(task_id: str, user: User = Depends(get_current_user)):
     """查询同步任务进度"""
     task = _sync_tasks.get(task_id)
     if not task:
@@ -189,6 +191,7 @@ def sync_progress(task_id: str):
 def quick_sync(
     config: SyncConfig,
     db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
 ):
     """
     同步执行（阻塞直到完成）

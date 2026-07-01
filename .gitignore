@@ -134,8 +134,8 @@ huggingface/
 *.dump
 db_backup/
 backups/
-backend/aiwxchat.db
-aiwxchat.db
+backend/aidatahub.db
+aidatahub.db
 postgres_data/
 pgdata/
 

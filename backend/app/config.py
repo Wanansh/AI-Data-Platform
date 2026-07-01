@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     """应用设置"""
     
     # 数据库配置（默认与 Docker / 线上保持一致）
-    database_url: str = "postgresql://postgres:aiwxchat2024@localhost:5432/aiwxchat"
+    database_url: str = "postgresql://postgres:aidatahub2024@localhost:5432/aidatahub"
     
     # OpenAI 配置
     openai_api_key: str = ""
@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     chunk_min_quality_score: float = 0.4             # chunk 最低质量分（0~1）
     
     # JWT 认证配置
-    jwt_secret_key: str = "aiwxchat-dev-secret-key-change-in-production"
+    jwt_secret_key: str = "aidatahub-dev-secret-key-change-in-production"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7

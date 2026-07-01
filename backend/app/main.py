@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-AiWxChat 后端主入口
+AIDataHub 后端主入口
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-import sqlalchemy
 
 from app.config import get_settings
 from app.models.database import get_engine, Base
@@ -13,12 +12,12 @@ from app.models.database import get_engine, Base
 from app.models.chat import RawChat, KnowledgeChunk, Session, Contact, LabeledConversation, StagingConversation, CustomConversation, IngestedDocument
 from app.models.eval import (
     EvalProject, EvalDatasetVersion, EvalDatasetCase,
-    KnowledgeBaseVersion, EvalTask, EvalResult, EvalReport,
+    KnowledgeBaseVersion, PromoteHistory, EvalTask, EvalResult, EvalReport,
 )
 from app.models.user import User
 from app.models.prompt import PromptVersion
 from app.routers import chats, search, export, filter, labeling, admin, custom, auth, ingest, sync, eval, prompt
-from app.services.schema_sync import ensure_legacy_raw_chat_schema, ensure_ingested_document_content_columns, ensure_knowledge_base_version_production_column
+from app.services.schema_sync import ensure_legacy_raw_chat_schema, ensure_ingested_document_content_columns, ensure_knowledge_base_version_production_column, ensure_kb_version_failed_fields, ensure_pgvector_removed
 try:
     from app.services.file_watcher import start_file_watcher, stop_file_watcher
     from app.services.scheduler import start_scheduler, stop_scheduler
@@ -41,15 +40,6 @@ async def lifespan(app: FastAPI):
     print("[INFO] Creating database tables...")
     try:
         engine = get_engine()
-        # 尝试启用 pgvector 扩展（仅 PostgreSQL 有效，SQLite 会跳过）
-        try:
-            with engine.connect() as conn:
-                conn.execute(sqlalchemy.text("CREATE EXTENSION IF NOT EXISTS vector"))
-                conn.commit()
-                print("[INFO] pgvector extension enabled")
-        except Exception as e:
-            print(f"[INFO] pgvector extension skipped (non-PostgreSQL or not available): {e}")
-        # 无论 pgvector 是否成功，都要创建表
         Base.metadata.create_all(bind=engine)
         added_columns = ensure_legacy_raw_chat_schema(engine)
         if added_columns:
@@ -60,6 +50,12 @@ async def lifespan(app: FastAPI):
         added_kb_cols = ensure_knowledge_base_version_production_column(engine)
         if added_kb_cols:
             print(f"[INFO] Patched knowledge_base_versions columns: {', '.join(added_kb_cols)}")
+        added_kb_failed = ensure_kb_version_failed_fields(engine)
+        if added_kb_failed:
+            print(f"[INFO] Patched kb version failed fields: {', '.join(added_kb_failed)}")
+        pgvector_removed = ensure_pgvector_removed(engine)
+        if pgvector_removed:
+            print(f"[INFO] Migrated knowledge_chunks for Qdrant-only: {', '.join(pgvector_removed)}")
         print("[INFO] Database tables ready")
     except Exception as e:
         print(f"[WARN] Database init failed: {e}")
@@ -82,8 +78,8 @@ async def lifespan(app: FastAPI):
 
 # 创建应用
 app = FastAPI(
-    title="AiWxChat API",
-    description="微信聊天记录知识库 API",
+    title="AIDataHub API",
+    description="AI 数据中台 API",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -117,7 +113,7 @@ app.include_router(prompt.router)
 def root():
     """根路径"""
     return {
-        "name": "AiWxChat API",
+        "name": "AIDataHub API",
         "version": "1.0.0",
         "status": "running"
     }

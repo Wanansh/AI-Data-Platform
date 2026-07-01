@@ -438,3 +438,220 @@ def sync_rag_data(
         f"({stats.elapsed_seconds}s)"
     )
     return stats
+
+
+# ==================== Source Collection 管理（统一向量入口） ====================
+
+SOURCE_COLLECTION_SUFFIX = "_source"
+
+
+def get_source_collection_name() -> str:
+    """获取 source collection 名称"""
+    settings = get_settings()
+    return settings.qdrant_collection + SOURCE_COLLECTION_SUFFIX
+
+
+def ensure_source_collection(client=None) -> str:
+    """确保 source collection 存在，返回其名称"""
+    if client is None:
+        client = _get_qdrant_client()
+    settings = get_settings()
+    source_name = get_source_collection_name()
+    _ensure_collection(client, source_name, settings.embedding_dim)
+    return source_name
+
+
+def upsert_to_source(points: list, client=None) -> int:
+    """批量 upsert 到 source collection，返回写入数量"""
+    if client is None:
+        client = _get_qdrant_client()
+    source_name = ensure_source_collection(client)
+    if not points:
+        return 0
+    batch_size = 100
+    upserted = 0
+    for i in range(0, len(points), batch_size):
+        batch = points[i:i + batch_size]
+        client.upsert(collection_name=source_name, points=batch)
+        upserted += len(batch)
+    return upserted
+
+
+def delete_from_source(point_ids: list, client=None) -> bool:
+    """从 source collection 按 ID 删除点"""
+    if client is None:
+        client = _get_qdrant_client()
+    source_name = get_source_collection_name()
+    try:
+        client.delete(collection_name=source_name, points_selector=point_ids)
+        return True
+    except Exception:
+        return False
+
+
+def search_source(
+    query_vector: list,
+    limit: int = 10,
+    filters: Optional[dict] = None,
+    client=None,
+) -> list[dict]:
+    """在 source collection 中执行向量检索，返回带 similarity 的结果列表"""
+    from qdrant_client.models import Filter, FieldCondition, MatchValue, Range
+    if client is None:
+        client = _get_qdrant_client()
+    source_name = get_source_collection_name()
+
+    qdrant_filter = None
+    if filters:
+        conditions = []
+        if "chunk_type" in filters:
+            conditions.append(FieldCondition(
+                key="chunk_type", match=MatchValue(value=filters["chunk_type"])
+            ))
+        if "session_id" in filters:
+            conditions.append(FieldCondition(
+                key="session_id", match=MatchValue(value=filters["session_id"])
+            ))
+        if "min_quality_score" in filters:
+            conditions.append(FieldCondition(
+                key="quality_score", range=Range(gte=filters["min_quality_score"])
+            ))
+        if conditions:
+            qdrant_filter = Filter(must=conditions)
+
+    results = client.search(
+        collection_name=source_name,
+        query_vector=query_vector,
+        limit=limit * 3,  # 多取一些，用于加权后重排
+        with_payload=True,
+        query_filter=qdrant_filter,
+    )
+
+    items = []
+    for r in results:
+        payload = r.payload or {}
+        sim = float(r.score)
+        # labeled 类型加权 1.2x
+        if payload.get("chunk_type") == "labeled":
+            sim *= 1.2
+        items.append({
+            "id": r.id,
+            "content_block": payload.get("content", ""),
+            "topic_summary": payload.get("topic", ""),
+            "session_id": payload.get("session_id", ""),
+            "keywords": payload.get("keywords", []),
+            "chunk_type": payload.get("chunk_type", "chat"),
+            "start_time": payload.get("start_time"),
+            "end_time": payload.get("end_time"),
+            "quality_score": payload.get("quality_score"),
+            "similarity": sim,
+            "source": payload.get("chunk_type", "chat"),
+        })
+
+    items.sort(key=lambda x: x["similarity"], reverse=True)
+    return items[:limit]
+
+
+def scroll_source(
+    filters: Optional[dict] = None,
+    batch_size: int = 100,
+    client=None,
+):
+    """分页 scroll source collection 所有点，支持 payload 过滤。
+    返回生成器，每次 yield (points_batch, next_offset)。
+    用于 KB 版本构建时批量复制数据。
+    """
+    from qdrant_client.models import Filter, FieldCondition, MatchValue, Range
+    if client is None:
+        client = _get_qdrant_client()
+    source_name = get_source_collection_name()
+
+    qdrant_filter = None
+    if filters:
+        conditions = []
+        if "chunk_types" in filters and filters["chunk_types"]:
+            from qdrant_client.models import MatchAny
+            conditions.append(FieldCondition(
+                key="chunk_type", match=MatchAny(any=filters["chunk_types"])
+            ))
+        if "min_quality_score" in filters:
+            conditions.append(FieldCondition(
+                key="quality_score", range=Range(gte=filters["min_quality_score"])
+            ))
+        if "time_start" in filters:
+            conditions.append(FieldCondition(
+                key="start_time", range=Range(gte=filters["time_start"])
+            ))
+        if "time_end" in filters:
+            conditions.append(FieldCondition(
+                key="end_time", range=Range(lte=filters["time_end"])
+            ))
+        if conditions:
+            qdrant_filter = Filter(must=conditions)
+
+    offset = None
+    while True:
+        result = client.scroll(
+            collection_name=source_name,
+            limit=batch_size,
+            offset=offset,
+            with_payload=True,
+            with_vectors=True,
+            scroll_filter=qdrant_filter,
+        )
+        points, next_offset = result
+        if not points:
+            break
+        yield points
+        if next_offset is None:
+            break
+        offset = next_offset
+
+
+def copy_to_version(
+    version_collection: str,
+    filters: Optional[dict] = None,
+    cancel_event=None,
+    client=None,
+) -> int:
+    """从 source collection 复制数据到版本 collection，支持过滤和取消。
+    返回复制的点数量。
+    """
+    from qdrant_client.models import PointStruct
+    if client is None:
+        client = _get_qdrant_client()
+    settings = get_settings()
+    _ensure_collection(client, version_collection, settings.embedding_dim)
+
+    total = 0
+    batch_buffer = []
+    batch_upsert_size = 100
+
+    for points_batch in scroll_source(filters=filters, batch_size=100, client=client):
+        if cancel_event and cancel_event.is_set():
+            try:
+                client.delete_collection(version_collection)
+            except Exception:
+                pass
+            raise Exception("构建已被用户取消")
+
+        for point in points_batch:
+            payload = dict(point.payload or {})
+            payload["source"] = "kb_version"
+
+            batch_buffer.append(PointStruct(
+                id=point.id,
+                vector=point.vector,
+                payload=payload,
+            ))
+
+        if len(batch_buffer) >= batch_upsert_size:
+            client.upsert(collection_name=version_collection, points=batch_buffer)
+            total += len(batch_buffer)
+            batch_buffer = []
+
+    if batch_buffer:
+        client.upsert(collection_name=version_collection, points=batch_buffer)
+        total += len(batch_buffer)
+
+    return total

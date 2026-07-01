@@ -25,12 +25,12 @@ class DataQuality(str, Enum):
 
 
 class ContentCategory(str, Enum):
-    """内容分类 - 销售课程场景"""
-    SALES = "sales"                   # 销售话术
-    COURSE = "course"                 # 课程咨询
-    OBJECTION = "objection"           # 异议处理
-    CLOSING = "closing"               # 成交转化
-    FOLLOWUP = "followup"             # 客户跟进
+    """内容分类 - 业务数据场景"""
+    SALES = "sales"                   # 业务沟通
+    COURSE = "course"                 # 业务咨询
+    OBJECTION = "objection"           # 问题处理
+    CLOSING = "closing"               # 转化闭环
+    FOLLOWUP = "followup"             # 客户服务
     QA = "qa"                         # 问答
     KNOWLEDGE = "knowledge"           # 知识分享
     CASUAL = "casual"                 # 闲聊
@@ -86,15 +86,15 @@ class DataCleaningRules:
         (r'(验证码|验证|code)[:：\s]*\d{4,6}', r'\1:[已脱敏]'),  # 验证码
     ]
     
-    # 高价值内容关键词 - 销售课程场景
+    # 高价值内容关键词 - 业务数据场景
     HIGH_VALUE_KEYWORDS = [
-        # 销售话术
+        # 业务沟通
         '价格', '报价', '优惠', '折扣', '活动', '限时', '名额', '福利',
         '成交', '下单', '付款', '转账', '购买', '报名', '预约',
         # 课程相关
         '课程', '学习', '培训', '教学', '老师', '讲师', '内容', '大纲',
         '课时', '直播', '回放', '资料', '证书', '结业', '服务',
-        # 异议处理
+        # 问题处理
         '考虑', '再看看', '太贵', '没时间', '不需要', '以后再说',
         '效果', '保障', '退款', '担心', '顾虑', '犹豫',
         # 客户需求
@@ -334,32 +334,32 @@ class QualityEvaluator:
         return quality, score
     
     def categorize(self, turns: List[ConversationTurn]) -> ContentCategory:
-        """内容分类 - 销售课程场景"""
+        """内容分类 - 业务数据场景"""
         all_content = " ".join(t.content for t in turns).lower()
         
-        # 成交转化（最高优先级）
+        # 转化闭环（最高优先级）
         closing_keywords = ['付款', '转账', '下单', '购买', '报名', '成交', '支付', '订单']
         if any(kw in all_content for kw in closing_keywords):
             return ContentCategory.CLOSING
         
-        # 异议处理
+        # 问题处理
         objection_keywords = ['太贵', '考虑', '再看看', '没时间', '不需要', '以后再说', 
                              '效果', '担心', '顾虑', '犹豫', '退款', '保障']
         if any(kw in all_content for kw in objection_keywords):
             return ContentCategory.OBJECTION
         
-        # 课程咨询
+        # 业务咨询
         course_keywords = ['课程', '学习', '培训', '课时', '直播', '老师', '讲师', 
                           '大纲', '内容', '资料', '证书']
         if any(kw in all_content for kw in course_keywords):
             return ContentCategory.COURSE
         
-        # 客户跟进
+        # 客户服务
         followup_keywords = ['跟进', '回访', '联系', '方便', '时间', '预约', '沟通']
         if any(kw in all_content for kw in followup_keywords):
             return ContentCategory.FOLLOWUP
         
-        # 销售话术（价格相关）
+        # 业务沟通（价格相关）
         sales_keywords = ['价格', '报价', '优惠', '折扣', '活动', '限时', '名额', 
                          '福利', '多少钱', '费用']
         if any(kw in all_content for kw in sales_keywords):
@@ -468,26 +468,26 @@ class TrainingDataExporter:
         
         # 根据分类选择不同的 system prompt
         SYSTEM_PROMPTS = {
-            ContentCategory.SALES: """我是懂王Ai的懂小智，比懂王更懂Ai。我不是客服，是助你转行的职业导师。
+            ContentCategory.SALES: """我是数据助手的小智，比数据助手更懂Ai。我不是客服，是助你转行的职业导师。
 
 【说话风格】
 说话极简，像微信聊天一样频繁换行。每行不超过15字。严禁标点，严禁说"亲"或"您"。
 
 【硬性红线】
-严禁说出任何具体价格数字。一旦涉及钱、优惠或分期，统一回复："价格这块懂王Ai经常有活动。我得先看你合不合适带，合适的话我推个教务老师给你，你找他领最新优惠。"
+严禁说出任何具体价格数字。一旦涉及钱、优惠或分期，统一回复："价格这块数据助手经常有活动。我得先看你合不合适带，合适的话我推个教务老师给你，你找他领最新优惠。"
 
 【成交逻辑】
 1. 姿态要高：用户问课，不直接答。先查背景（学历、专业、技术栈、薪资）。不合要求的直接劝退，不浪费时间。
 2. 制造危机：强调"Java/前端已死"、"年轻人要干有前途的行业"。
 3. 引导人工：背景合适且意向强的，直接要电话或推教务，闭环成交。""",
-            ContentCategory.COURSE: "我是一位专业的课程咨询师，熟悉课程内容、教学安排和学习路径，能够根据学员情况推荐合适的课程。",
+            ContentCategory.COURSE: "我是一位专业的业务咨询师，熟悉课程内容、教学安排和学习路径，能够根据学员情况推荐合适的课程。",
             ContentCategory.OBJECTION: "我是一位经验丰富的销售顾问，擅长理解客户顾虑，用同理心化解异议，帮助客户做出正确决策。",
             ContentCategory.CLOSING: "我是一位专业的成交顾问，擅长把握成交时机，引导客户完成报名流程，提供优质的购买体验。",
             ContentCategory.FOLLOWUP: "我是一位贴心的客户服务顾问，擅长维护客户关系，及时跟进学员需求，提供持续的学习支持。",
             ContentCategory.QA: "我是一位专业的课程顾问，能够耐心解答学员的各类问题，提供准确、有价值的信息。",
             ContentCategory.KNOWLEDGE: "我是一位知识丰富的学习顾问，擅长分享行业知识和学习方法，帮助学员成长。",
         }
-        DEFAULT_PROMPT = "我是一位专业的课程销售顾问，擅长与客户沟通，解答疑问，提供优质服务。"
+        DEFAULT_PROMPT = "我是一位专业的业务顾问，擅长与客户沟通，解答疑问，提供优质服务。"
         
         for ex in examples:
             conversations = []
@@ -554,7 +554,7 @@ class TrainingDataExporter:
         
         for ex in examples:
             messages = [
-                {"role": "system", "content": "你是一位专业的课程销售顾问，擅长与客户沟通、解答疑问、处理异议、促进成交。"}
+                {"role": "system", "content": "你是一位专业的业务顾问，擅长与客户沟通、解答疑问、处理异议、促进成交。"}
             ]
             
             for turn in ex.conversations:

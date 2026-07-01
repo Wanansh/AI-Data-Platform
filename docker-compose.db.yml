@@ -5,12 +5,12 @@
 services:
   db:
     image: pgvector/pgvector:pg17
-    container_name: aiwxchat-db-dev
+    container_name: aidatahub-db-dev
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: 123456
-      POSTGRES_DB: aiwxchat
+      POSTGRES_DB: aidatahub
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/initdb:/docker-entrypoint-initdb.d:ro

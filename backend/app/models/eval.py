@@ -125,6 +125,13 @@ class KBVersionStatus(str, enum.Enum):
     BUILDING = "building"
     READY = "ready"
     ARCHIVED = "archived"
+    FAILED = "failed"
+
+
+class PromoteActionType(str, enum.Enum):
+    """上线操作类型"""
+    PROMOTE = "promote"
+    ROLLBACK = "rollback"
 
 
 class KnowledgeBaseVersion(Base):
@@ -140,6 +147,7 @@ class KnowledgeBaseVersion(Base):
     status = Column(String(20), default=KBVersionStatus.BUILDING.value, index=True)  # building / ready / archived
     qdrant_collection = Column(String(100))  # Qdrant collection 名称（如 kb_v1）
     is_production = Column(Boolean, default=False, index=True)  # 是否为线上生产版本
+    error_message = Column(Text)  # 构建失败时的错误信息
     created_by = Column(String(100))
     created_at = Column(DateTime, default=datetime.utcnow)
     ready_at = Column(DateTime)  # 构建完成时间
@@ -151,6 +159,22 @@ class KnowledgeBaseVersion(Base):
     __table_args__ = (
         Index("idx_kb_version_status", "status"),
     )
+
+
+class PromoteHistory(Base):
+    """知识库版本发布/回滚历史记录"""
+    __tablename__ = "kb_promote_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    version_id = Column(Integer, ForeignKey("knowledge_base_versions.id"), nullable=False, index=True)
+    previous_version_id = Column(Integer, ForeignKey("knowledge_base_versions.id"), nullable=True)
+    action_type = Column(String(20), nullable=False)  # promote / rollback
+    performed_by = Column(String(100))
+    notes = Column(Text)
+    performed_at = Column(DateTime, default=datetime.utcnow)
+
+    version = relationship("KnowledgeBaseVersion", foreign_keys=[version_id])
+    previous_version = relationship("KnowledgeBaseVersion", foreign_keys=[previous_version_id])
 
 
 # ==================== 评测任务管理 ====================

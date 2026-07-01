@@ -4,7 +4,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## Project Overview
 
-AiWxChat is a WeChat chat records AI knowledge base system designed specifically for **sales training scenarios**. It extracts high-quality sales scripts, objection handling, and conversion data from WeChat sales conversations to train sales AI assistants.
+AIDataHub is a WeChat chat records AI knowledge base system designed specifically for **enterprise data management scenarios**. It extracts high-quality sales scripts, objection handling, and conversion data from WeChat sales conversations to train sales AI assistants.
 
 **Core Purpose**: Transform WeChat chat databases into structured training data for LLM fine-tuning (ShareGPT, Alpaca, OpenAI formats).
 
@@ -55,7 +55,7 @@ cd backend
 
 # Create conda environment (recommended)
 conda env create -f environment.yml
-conda activate aiwxchat
+conda activate aidatahub
 
 # Or use pip directly
 pip install -r requirements.txt
@@ -122,8 +122,8 @@ alembic upgrade head
 
 ```bash
 # Database - SQLite (simple) or PostgreSQL (production)
-DATABASE_URL=sqlite:///./aiwxchat.db
-# DATABASE_URL=postgresql://user:pass@localhost:5432/aiwxchat
+DATABASE_URL=sqlite:///./aidatahub.db
+# DATABASE_URL=postgresql://user:pass@localhost:5432/aidatahub
 
 # Embedding model (multilingual-MiniLM: free, no auth needed)
 EMBEDDING_MODEL=paraphrase-multilingual-MiniLM-L12-v2

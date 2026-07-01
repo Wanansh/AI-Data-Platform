@@ -12,10 +12,11 @@ from datetime import datetime
 from sqlalchemy.orm import Session as DBSession
 
 from app.config import get_settings
-from app.models.chat import KnowledgeChunk, IngestedDocument, HAS_PGVECTOR
+from app.models.chat import KnowledgeChunk, IngestedDocument
 from app.services.document_parser import DocumentParser, DocumentResult, is_supported_file, compute_file_hash
 from app.services.document_cleaner import DocumentCleaner
 from app.services.embedding import get_embedding_service
+from app.services.qdrant_sync import upsert_to_source, delete_from_source
 
 settings = get_settings()
 
@@ -169,24 +170,59 @@ class IngestionPipeline:
             dim = len(embeddings[0]) if embeddings else 0
             print(f"[Ingest]   ✓ 向量化完成 ({t4_cost:.2f}s) — 维度: {dim}")
 
-            # 5. 入库
-            print(f"\n[Ingest] ⑤ 写入数据库...")
+            # 5. 入库（元数据→DB，向量→Qdrant）
+            print(f"\n[Ingest] ⑤ 写入...")
             t5 = time.time()
-            self.db.query(KnowledgeChunk).filter(
+            # 清理旧数据
+            old_chunks = self.db.query(KnowledgeChunk).filter(
                 KnowledgeChunk.session_id == f"doc:{file_hash}"
-            ).delete()
+            ).all()
+            old_ids = [c.id for c in old_chunks]
+            for c in old_chunks:
+                self.db.delete(c)
+            self.db.flush()
 
+            from qdrant_client.models import PointStruct
+            points_buffer = []
             for i, (chunk_text, embedding) in enumerate(zip(chunks, embeddings)):
                 chunk = KnowledgeChunk(
                     topic_summary=f"[文档] {filename}",
                     content_block=chunk_text,
-                    embedding=embedding if HAS_PGVECTOR else json.dumps(embedding),
-                    source_ids=json.dumps({"document_id": doc_record.id, "chunk_index": i}),
+                    source_ids={"document_id": doc_record.id, "chunk_index": i},
                     session_id=f"doc:{file_hash}",
-                    keywords=json.dumps(self._extract_keywords(chunk_text)),
+                    keywords=self._extract_keywords(chunk_text),
                     chunk_type="document",
                 )
                 self.db.add(chunk)
+                self.db.flush()
+                # 向量写入 Qdrant source collection
+                if embedding:
+                    points_buffer.append(PointStruct(
+                        id=int(chunk.id),
+                        vector=embedding,
+                        payload={
+                            "content": chunk_text,
+                            "topic": f"[文档] {filename}",
+                            "session_id": f"doc:{file_hash}",
+                            "keywords": chunk.keywords or [],
+                            "chunk_type": "document",
+                            "source": "ingestion_pipeline",
+                        },
+                    ))
+
+            # 写入 Qdrant
+            if points_buffer:
+                try:
+                    upsert_to_source(points_buffer)
+                except Exception as e:
+                    print(f"[Ingest] Qdrant upsert failed (metadata saved): {e}")
+
+            # 清理旧 Qdrant 点
+            if old_ids:
+                try:
+                    delete_from_source(old_ids)
+                except Exception:
+                    pass
 
             doc_record.status = "done"
             doc_record.pipeline_stage = "done"
@@ -256,16 +292,24 @@ class IngestionPipeline:
         return self.ingest_directory(watch_dir, incremental=False)
 
     def delete_document(self, doc_id: int) -> bool:
-        """删除单个文档及其 chunks"""
+        """删除单个文档及其 chunks（DB + Qdrant）"""
         doc = self.db.query(IngestedDocument).filter(IngestedDocument.id == doc_id).first()
         if not doc:
             return False
 
-        self.db.query(KnowledgeChunk).filter(
+        chunks = self.db.query(KnowledgeChunk).filter(
             KnowledgeChunk.session_id == f"doc:{doc.file_hash}"
-        ).delete()
+        ).all()
+        chunk_ids = [c.id for c in chunks]
+        for c in chunks:
+            self.db.delete(c)
         self.db.delete(doc)
         self.db.commit()
+        if chunk_ids:
+            try:
+                delete_from_source(chunk_ids)
+            except Exception:
+                pass
         return True
 
     def _split_into_chunks(self, text: str) -> List[str]:
@@ -319,7 +363,7 @@ class IngestionPipeline:
         return best
 
     def _extract_keywords(self, text: str, max_keywords: int = 5) -> List[str]:
-        """简单关键词提取：基于销售领域词频"""
+        """简单关键词提取：基于业务领域词频"""
         from app.services.knowledge import KnowledgeBuilder
         keywords = []
         for word in KnowledgeBuilder.SALES_KEYWORDS:

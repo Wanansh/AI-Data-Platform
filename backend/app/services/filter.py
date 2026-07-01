@@ -42,7 +42,7 @@ class DataFilter:
         r'^@\S+\s*$',                          # 纯@某人
     ]
     
-    # 垃圾/广告关键词（注意：销售课程场景下，部分词汇可能是正常内容）
+    # 垃圾/广告关键词（注意：业务数据场景下，部分词汇可能是正常内容）
     SPAM_KEYWORDS = [
         '兼职', '日赚', '月入', '躺赚', '刷单', '返利', '博彩', '赌',
         # 注意：'优惠券'、'扫码'、'加微信' 在销售场景是正常用语，不过滤
@@ -123,7 +123,7 @@ class DataFilter:
             if keyword in content_lower:
                 return ContentCategory.SPAM
         
-        # 默认为有价值内容（销售场景倾向于保留更多内容）
+        # 默认为有价值内容（业务场景倾向于保留更多内容）
         return ContentCategory.VALUABLE
     
     def should_include(self, content: str, msg_type: int = 1, 
@@ -240,7 +240,7 @@ class LLMContentClassifier:
     """
     使用 LLM 进行内容分类
     更精准但速度较慢，适合高质量数据筛选
-    针对销售课程场景优化
+    针对业务数据场景优化
     """
     
     CLASSIFICATION_PROMPT = """请对以下销售聊天内容进行分类。
@@ -248,12 +248,12 @@ class LLMContentClassifier:
 聊天内容：
 {content}
 
-请判断这段对话属于以下哪个类别（销售课程场景）：
-1. sales - 销售话术（价格介绍、优惠活动、产品卖点）
-2. course - 课程咨询（课程内容、教学安排、服务说明）
-3. objection - 异议处理（客户顾虑、价格异议、效果担忧）
-4. closing - 成交转化（促进下单、付款引导、报名确认）
-5. followup - 客户跟进（回访、维护、售后服务）
+请判断这段对话属于以下哪个类别（业务数据场景）：
+1. sales - 业务沟通（价格介绍、优惠活动、产品卖点）
+2. course - 业务咨询（课程内容、教学安排、服务说明）
+3. objection - 问题处理（客户顾虑、价格异议、效果担忧）
+4. closing - 转化闭环（促进下单、付款引导、报名确认）
+5. followup - 客户服务（回访、维护、售后服务）
 6. chitchat - 闲聊（日常问候、无实质内容）
 7. sensitive - 敏感信息（密码、个人隐私等）
 8. spam - 垃圾内容（与销售无关的广告等）

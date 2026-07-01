@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session as DBSession
 from sqlalchemy import and_
 
 from app.config import get_settings
-from app.models.chat import Contact, Session, RawChat, KnowledgeChunk, HAS_PGVECTOR
+from app.models.chat import Contact, Session, RawChat, KnowledgeChunk
 from app.services.embedding import get_embedding_service
+from app.services.qdrant_sync import (
+    _get_qdrant_client, ensure_source_collection, upsert_to_source, search_source,
+)
 
 settings = get_settings()
 
@@ -33,7 +36,7 @@ class KnowledgeBuilder:
         '是吗', '真的吗', '这样啊', '原来如此', '好吧好吧',
     }
     
-    # 销售领域高价值关键词（用于关键词提取 + 质量评分）
+    # 业务领域高价值关键词（用于关键词提取 + 质量评分）
     SALES_KEYWORDS = {
         '价格', '报价', '优惠', '折扣', '活动', '限时', '福利', '赠送',
         '课程', '学习', '培训', '课时', '直播', '回放', '资料', '老师',
@@ -101,15 +104,44 @@ class KnowledgeBuilder:
         
         # 按时间窗口切片
         chunks = self._split_by_time_window(messages)
-        
-        # 为每个分块生成向量
+
+        # 为每个分块生成元数据 + 向量
+        from qdrant_client.models import PointStruct
         created = 0
+        points_buffer = []
         for chunk_messages in chunks:
             chunk = self._create_chunk(session_id, chunk_messages)
             if chunk:
                 self.db.add(chunk)
+                self.db.flush()  # 获取 chunk.id
+                # 生成 embedding 并准备 Qdrant 写入
+                clean_text = self._clean_text_for_embedding(chunk_messages)
+                embedding = self.embedding_service.embed_text(clean_text)
+                if embedding:
+                    points_buffer.append(PointStruct(
+                        id=int(chunk.id),
+                        vector=embedding,
+                        payload={
+                            "content": chunk.content_block,
+                            "topic": chunk.topic_summary,
+                            "session_id": session_id,
+                            "keywords": chunk.keywords or [],
+                            "chunk_type": "chat",
+                            "start_time": chunk.start_time,
+                            "end_time": chunk.end_time,
+                            "quality_score": chunk.quality_score,
+                            "source": "knowledge_builder",
+                        },
+                    ))
                 created += 1
-        
+
+        # 写入 Qdrant
+        if points_buffer:
+            try:
+                upsert_to_source(points_buffer)
+            except Exception as e:
+                print(f"[KnowledgeBuilder] Qdrant upsert failed (DB metadata saved): {e}")
+
         self.db.commit()
         return created
     
@@ -146,65 +178,49 @@ class KnowledgeBuilder:
     
     def _create_chunk(self, session_id: str, messages: List[RawChat]) -> Optional[KnowledgeChunk]:
         """
-        创建知识分块
+        创建知识分块（仅元数据，向量由调用方写入 Qdrant）
         """
-        import json
-        
         if not messages:
             return None
-        
+
         # 构建对话文本块（带发送者前缀，用于展示）
         content_lines = []
         for msg in messages:
             sender = msg.sender_name or msg.sender_wxid or '未知'
             content = msg.content or ''
             content_lines.append(f"{sender}: {content}")
-        
+
         content_block = "\n".join(content_lines)
-        
-        # 内容长度门槛：过短的 chunk 没有知识价值
+
+        # 内容长度门槛
         if len(content_block.strip()) < self.MIN_CHUNK_CONTENT_LENGTH:
             return None
-        
-        # 质量评分门槛：整块内容是否有价值
+
+        # 质量评分门槛
         quality_score = self._score_chunk_quality(messages)
         if quality_score < self.MIN_CHUNK_QUALITY_SCORE:
             return None
-        
-        # 清洗文本后再生成 embedding（去噪音，提升语义精度）
-        clean_text = self._clean_text_for_embedding(messages)
-        embedding = self.embedding_service.embed_text(clean_text)
-        
-        # 智能摘要：取最长的实质消息作为摘要，而非简单截断
+
+        # 智能摘要
         topic_summary = self._generate_smart_summary(messages)
-        
-        # 增强版关键词提取（正则 + 销售领域术语）
+
+        # 关键词提取
         keywords = self._extract_keywords(content_block)
-        
-        # pgvector 直接传 list，SQLite 需要 JSON 序列化
-        if HAS_PGVECTOR:
-            embedding_data = embedding if embedding else None
-            source_ids_data = [msg.id for msg in messages]
-            keywords_data = keywords if keywords else None
-        else:
-            embedding_data = json.dumps(embedding) if embedding else None
-            source_ids_data = json.dumps([msg.id for msg in messages])
-            keywords_data = json.dumps(keywords) if keywords else None
-        
+
         # 创建分块记录
         chunk = KnowledgeChunk(
             topic_summary=topic_summary,
             content_block=content_block,
-            embedding=embedding_data,
-            source_ids=source_ids_data,
+            source_ids=[msg.id for msg in messages],
             session_id=session_id,
             start_time=messages[0].timestamp,
             end_time=messages[-1].timestamp,
-            keywords=keywords_data,
+            keywords=keywords,
             entities=None,
-            chunk_type='chat'
+            chunk_type='chat',
+            quality_score=quality_score,
         )
-        
+
         return chunk
     
     def _clean_text_for_embedding(self, messages: List[RawChat]) -> str:
@@ -266,7 +282,7 @@ class KnowledgeBuilder:
         2. 独立发言者数量（至少 2 人说明是对话）
         3. 平均消息长度
         4. 长消息数量（>20字的消息，代表有实际内容）
-        5. 销售价值（命中销售领域关键词的消息数）
+        5. 业务价值（命中销售领域关键词的消息数）
         """
         if not messages:
             return 0.0
@@ -314,7 +330,7 @@ class KnowledgeBuilder:
         long_msg_ratio = long_msg_count / total
         score_long = min(long_msg_ratio / 0.3, 1.0)  # 30%+ 长消息得满分
         
-        # 维度5: 销售价值 — 命中领域关键词的消息占比（权重 0.25）
+        # 维度5: 业务价值 — 命中领域关键词的消息占比（权重 0.25）
         sales_hit_count = 0
         for msg in messages:
             content = (msg.content or '').strip()
@@ -340,7 +356,7 @@ class KnowledgeBuilder:
         """
         增强版关键词提取：
         - 正则提取 @mentions / #topics / URLs
-        - 匹配销售领域高价值关键词
+        - 匹配业务领域高价值关键词
         """
         keywords = []
         
@@ -356,7 +372,7 @@ class KnowledgeBuilder:
         urls = re.findall(r'https?://\S+', text)
         keywords.extend(urls[:3])
         
-        # 匹配销售领域关键词
+        # 匹配业务领域关键词
         text_lower = text.lower()
         matched_sales = [kw for kw in self.SALES_KEYWORDS if kw in text_lower]
         keywords.extend(matched_sales[:10])  # 最多 10 个
@@ -431,16 +447,44 @@ class KnowledgeBuilder:
         print(f"Found {len(approved)} approved conversations")
         
         # 3. 为每条构建知识块
+        from qdrant_client.models import PointStruct
         created = 0
+        points_buffer = []
         for i, staging in enumerate(approved):
             chunk = self._create_chunk_from_staging(staging)
             if chunk:
                 self.db.add(chunk)
+                self.db.flush()
+                # 生成 embedding 并准备 Qdrant 写入
+                embedding = self.embedding_service.embed_text(chunk.content_block)
+                if embedding:
+                    points_buffer.append(PointStruct(
+                        id=int(chunk.id),
+                        vector=embedding,
+                        payload={
+                            "content": chunk.content_block,
+                            "topic": chunk.topic_summary,
+                            "session_id": staging.session_id,
+                            "keywords": chunk.keywords or [],
+                            "chunk_type": "labeled",
+                            "start_time": chunk.start_time,
+                            "end_time": chunk.end_time,
+                            "quality_score": chunk.quality_score,
+                            "source": "knowledge_builder",
+                        },
+                    ))
                 created += 1
-            
+
             if (i + 1) % 50 == 0:
                 print(f"  Processed {i + 1}/{len(approved)}")
-        
+
+        # 写入 Qdrant
+        if points_buffer:
+            try:
+                upsert_to_source(points_buffer)
+            except Exception as e:
+                print(f"[KnowledgeBuilder] Qdrant upsert failed (DB metadata saved): {e}")
+
         self.db.commit()
         print(f"Created {created} chunks from labeled data")
         
@@ -452,227 +496,65 @@ class KnowledgeBuilder:
     
     def _create_chunk_from_staging(self, staging) -> Optional[KnowledgeChunk]:
         """
-        从暂存区对话创建知识分块
+        从暂存区对话创建知识分块（仅元数据，向量由调用方写入 Qdrant）
         """
-        import json
-        
-        # 使用清洗后的文本，如果没有则使用原始文本
         content_block = staging.cleaned_text or staging.original_text
-        
         if not content_block or len(content_block.strip()) < 20:
             return None
-        
-        # 生成向量
-        embedding = self.embedding_service.embed_text(content_block)
-        
-        # 生成摘要 - 优先使用 AI 生成的问题作为摘要
+
         if staging.auto_question:
             topic_summary = staging.auto_question[:200]
         elif staging.human_question:
             topic_summary = staging.human_question[:200]
         else:
             topic_summary = content_block[:100] + "..." if len(content_block) > 100 else content_block
-        
-        # 提取关键词
+
         keywords = self._extract_keywords(content_block)
-        
-        # pgvector 直接传 list，SQLite 需要 JSON 序列化
-        if HAS_PGVECTOR:
-            embedding_data = embedding if embedding else None
-            source_ids_data = staging.source_message_ids or []
-            keywords_data = keywords if keywords else None
-        else:
-            embedding_data = json.dumps(embedding) if embedding else None
-            source_ids_data = json.dumps(staging.source_message_ids) if staging.source_message_ids else "[]"
-            keywords_data = json.dumps(keywords) if keywords else None
-        
-        # 创建分块记录
+
+        quality_score = staging.auto_quality_score or 0.5
+
         chunk = KnowledgeChunk(
             topic_summary=topic_summary,
             content_block=content_block,
-            embedding=embedding_data,
-            source_ids=source_ids_data,
+            source_ids=staging.source_message_ids or [],
             session_id=staging.session_id,
             start_time=staging.start_time,
             end_time=staging.end_time,
-            keywords=keywords_data,
+            keywords=keywords,
             entities=None,
-            chunk_type='labeled'  # 标记为来自标注数据
+            chunk_type='labeled',
+            quality_score=quality_score,
         )
-        
         return chunk
 
 
 class SemanticSearch:
-    """语义搜索服务"""
-    
+    """语义搜索服务 — 基于 Qdrant 向量检索"""
+
     def __init__(self, db_session: DBSession):
         self.db = db_session
         self.embedding_service = get_embedding_service()
-    
-    def _parse_json_field(self, value):
-        """解析可能是 JSON 字符串或原生 list 的字段"""
-        import json
-        if value is None:
-            return []
-        if isinstance(value, list):
-            return value
-        if isinstance(value, str):
-            try:
-                return json.loads(value)
-            except:
-                return []
-        return []
-    
+
     def search(
         self,
         query: str,
         limit: int = 5,
-        session_id: Optional[str] = None
+        session_id: Optional[str] = None,
+        chunk_type: Optional[str] = None,
     ) -> List[Dict]:
-        """
-        语义搜索
-        返回最相关的知识分块
-        - pgvector: 使用 SQL 原生向量距离排序（高效）
-        - SQLite: 全量加载 + Python 计算余弦（降级）
-        """
-        import json
-        import numpy as np
-
-        from app.models.chat import KnowledgeChunk
-
-        # 生成查询向量
+        """语义搜索，通过 Qdrant 向量检索 + payload 过滤。labeled 类型自动 1.2x 加权。"""
         query_embedding = self.embedding_service.embed_text(query)
+        if not query_embedding:
+            return []
 
-        if HAS_PGVECTOR:
-            return self._search_pgvector(query_embedding, limit, session_id)
-        else:
-            return self._search_fallback(query_embedding, limit, session_id)
-
-    def _search_pgvector(
-        self,
-        query_embedding: List[float],
-        limit: int,
-        session_id: Optional[str]
-    ) -> List[Dict]:
-        """pgvector 原生查询：SQL 层完成向量排序 + limit"""
-        import json
-        from sqlalchemy import text, literal_column
-        from app.models.chat import KnowledgeChunk
-
-        # 多取一些候选，以便后续加权后重排
-        fetch_limit = limit * 3
-
-        # 构建 SQL — 使用 pgvector 的 <=> 余弦距离算子
-        # cosine_distance = 1 - cosine_similarity，所以 similarity = 1 - distance
-        vec_str = '[' + ','.join(str(v) for v in query_embedding) + ']'
-
-        filters = []
-        params: dict = {'vec': vec_str, 'fetch_limit': fetch_limit}
-
+        filters = {}
         if session_id:
-            filters.append("session_id = :session_id")
-            params['session_id'] = session_id
+            filters["session_id"] = session_id
+        if chunk_type:
+            filters["chunk_type"] = chunk_type
 
-        where_clause = ('WHERE ' + ' AND '.join(filters)) if filters else ''
-
-        sql = text(f"""
-            SELECT id, topic_summary, content_block, source_ids,
-                   session_id, start_time, end_time, keywords, chunk_type,
-                   1 - (embedding <=> CAST(:vec AS vector)) AS similarity
-            FROM knowledge_chunks
-            {where_clause}
-            ORDER BY embedding <=> CAST(:vec AS vector)
-            LIMIT :fetch_limit
-        """)
-
-        rows = self.db.execute(sql, params).fetchall()
-
-        results = []
-        for row in rows:
-            sim = float(row.similarity)
-            # labeled 类型加权
-            if row.chunk_type == 'labeled':
-                sim *= 1.2
-            results.append({
-                'id': row.id,
-                'topic_summary': row.topic_summary,
-                'content_block': row.content_block,
-                'source_ids': self._parse_json_field(row.source_ids),
-                'session_id': row.session_id,
-                'start_time': row.start_time,
-                'end_time': row.end_time,
-                'keywords': self._parse_json_field(row.keywords),
-                'similarity': sim,
-                'source': row.chunk_type or 'chat'
-            })
-
-        # 加权后重排
-        results.sort(key=lambda x: x['similarity'], reverse=True)
-        print(f"[Search/pgvector] Returning {min(limit, len(results))} of {len(results)} candidates")
-        return results[:limit]
-
-    def _search_fallback(
-        self,
-        query_embedding: List[float],
-        limit: int,
-        session_id: Optional[str]
-    ) -> List[Dict]:
-        """SQLite 降级：内存计算余弦相似度"""
-        import json
-        import numpy as np
-        from app.models.chat import KnowledgeChunk
-
-        query_vec = np.array(query_embedding)
-
-        db_query = self.db.query(KnowledgeChunk)
-        if session_id:
-            db_query = db_query.filter(KnowledgeChunk.session_id == session_id)
-
-        chunks = db_query.all()
-        print(f"[Search/fallback] Found {len(chunks)} chunks, query dim: {query_vec.shape}")
-
-        results = []
-        for chunk in chunks:
-            if chunk.embedding is None:
-                continue
-            try:
-                raw = chunk.embedding
-                if isinstance(raw, str):
-                    if not raw.strip():
-                        continue
-                    chunk_vec = np.array(json.loads(raw))
-                elif isinstance(raw, list):
-                    chunk_vec = np.array(raw)
-                else:
-                    chunk_vec = np.array(raw)
-
-                if chunk_vec.size == 0:
-                    continue
-
-                similarity = float(
-                    np.dot(query_vec, chunk_vec)
-                    / (np.linalg.norm(query_vec) * np.linalg.norm(chunk_vec))
-                )
-                weighted_similarity = similarity * (1.2 if chunk.chunk_type == 'labeled' else 1.0)
-
-                results.append({
-                    'id': chunk.id,
-                    'topic_summary': chunk.topic_summary,
-                    'content_block': chunk.content_block,
-                    'source_ids': self._parse_json_field(chunk.source_ids),
-                    'session_id': chunk.session_id,
-                    'start_time': chunk.start_time,
-                    'end_time': chunk.end_time,
-                    'keywords': self._parse_json_field(chunk.keywords),
-                    'similarity': weighted_similarity,
-                    'source': chunk.chunk_type or 'chat'
-                })
-            except Exception as e:
-                print(f"[Search/fallback] Error processing chunk {chunk.id}: {e}")
-                continue
-
-        results.sort(key=lambda x: x['similarity'], reverse=True)
-        print(f"[Search/fallback] Returning {min(limit, len(results))} of {len(results)} results")
-        return results[:limit]
-
+        try:
+            return search_source(query_embedding, limit=limit, filters=filters)
+        except Exception as e:
+            print(f"[SemanticSearch] Qdrant search failed: {e}")
+            return []

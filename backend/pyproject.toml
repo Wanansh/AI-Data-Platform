@@ -1,7 +1,7 @@
 [project]
-name = "aiwxchat-backend"
+name = "aidatahub-backend"
 version = "0.1.0"
-description = "AiWxChat - WeChat AI Knowledge Base for Sales Training"
+description = "AIDataHub - AI Data Platform for Enterprise Knowledge Management"
 requires-python = ">=3.11"
 dependencies = [
     # Web Framework
@@ -11,7 +11,6 @@ dependencies = [
     # Database
     "sqlalchemy>=2.0.25",
     "psycopg2-binary>=2.9.9",
-    "pgvector>=0.2.4",
     # Configuration
     "python-dotenv>=1.0.1",
     "pydantic>=2.6.0",

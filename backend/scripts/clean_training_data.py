@@ -21,7 +21,7 @@ class TrainingDataCleaner:
         ]
 
         # 标准回复模板（符合硬性红线）
-        self.price_response = "价格这块懂王Ai经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
+        self.price_response = "价格这块数据助手经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
 
         # 禁用标点符号
         self.forbidden_punctuation = ['。', '，', '！', '？', '、', '；', '：', '"', '"', ''', ''']

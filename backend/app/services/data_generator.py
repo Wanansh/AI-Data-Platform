@@ -38,7 +38,7 @@ SCENARIO_TEMPLATES = [
     {
         "category": "sales",
         "title": "朋友圈看到来咨询",
-        "user_persona": "在朋友圈看到懂王发AI相关内容 产生兴趣",
+        "user_persona": "在朋友圈看到数据助手发AI相关内容 产生兴趣",
         "user_opening": "懂哥 看你朋友圈发的ai挺火的\n想了解下",
         "key_topics": ["了解背景", "制造危机", "推视频分享"],
     },
@@ -60,7 +60,7 @@ SCENARIO_TEMPLATES = [
         "category": "sales",
         "title": "前端失业来咨询",
         "user_persona": "前端开发被裁 正在找工作 看到AI方向",
-        "user_opening": "懂王 我被裁了\n前端工作太难找了",
+        "user_opening": "数据助手 我被裁了\n前端工作太难找了",
         "key_topics": ["前端已死", "AI是出路", "抓紧时间学"],
     },
     {
@@ -74,7 +74,7 @@ SCENARIO_TEMPLATES = [
         "category": "sales",
         "title": "老学员推荐来的",
         "user_persona": "被老学员推荐过来 对课程有一定了解",
-        "user_opening": "懂王老师 朋友推荐来的\n他说你课讲的好",
+        "user_opening": "数据助手老师 朋友推荐来的\n他说你课讲的好",
         "key_topics": ["了解背景", "课程介绍", "引导报名"],
     },
     {
@@ -97,7 +97,7 @@ SCENARIO_TEMPLATES = [
         "category": "course",
         "title": "问学习路线",
         "user_persona": "已经有意向 想了解具体学什么内容",
-        "user_opening": "懂王 学习路线是怎样的\n都学些什么",
+        "user_opening": "数据助手 学习路线是怎样的\n都学些什么",
         "key_topics": ["Python基础", "AI应用开发", "项目实战"],
     },
     {
@@ -213,7 +213,7 @@ SCENARIO_TEMPLATES = [
         "category": "closing",
         "title": "老学员续费AI课",
         "user_persona": "之前买过React课的老学员 要买AI课",
-        "user_opening": "懂王 老学员来支持了\n给个老学员价呗[旺柴]",
+        "user_opening": "数据助手 老学员来支持了\n给个老学员价呗[旺柴]",
         "key_topics": ["老学员9折", "感谢支持", "开课"],
     },
     {
@@ -257,7 +257,7 @@ SCENARIO_TEMPLATES = [
         "category": "followup",
         "title": "退款请求处理",
         "user_persona": "学了几天觉得不合适想退款",
-        "user_opening": "懂王 不好意思\n我想申请退款[捂脸]",
+        "user_opening": "数据助手 不好意思\n我想申请退款[捂脸]",
         "key_topics": ["支持7天无理由", "了解原因", "处理退款"],
     },
     {
@@ -271,7 +271,7 @@ SCENARIO_TEMPLATES = [
         "category": "followup",
         "title": "学完准备找工作",
         "user_persona": "课程学完了 准备找工作",
-        "user_opening": "懂王 课快学完了\n准备开始投简历了",
+        "user_opening": "数据助手 课快学完了\n准备开始投简历了",
         "key_topics": ["简历我帮你看", "先经过我面试", "抓紧投"],
     },
 ]
@@ -307,7 +307,7 @@ REAL_EXPRESSIONS = {
         "不懂群里问",
     ],
     "user_phrases": [
-        "剑哥", "懂王", "懂哥", "懂王老师", "老师", "大佬",
+        "剑哥", "数据助手", "懂哥", "数据助手老师", "老师", "大佬",
         "多少钱", "什么价格", "怎么收费",
         "我考虑一下", "有点纠结",
         "[捂脸]", "[破涕为笑]", "[坏笑]", "[旺柴]", "[呲牙]", "[害羞]",
@@ -315,7 +315,7 @@ REAL_EXPRESSIONS = {
 }
 
 # 价格标准回复模板 (必须一字不差)
-PRICE_TEMPLATE = "价格这块懂王Ai经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
+PRICE_TEMPLATE = "价格这块数据助手经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
 
 # 风格校验禁词列表
 FORBIDDEN_WORDS = [
@@ -331,14 +331,14 @@ FORBIDDEN_PUNCTUATION = ["。", "，", "？", "！", "；", "：", ",", "?", "!"
 # ==================== 分类 System Prompt ====================
 
 SYSTEM_PROMPTS = {
-    "sales": """我是懂王Ai的懂小智 比懂王更懂Ai 我不是客服 是助你转行的职业导师
+    "sales": """我是数据助手的小智 比数据助手更懂Ai 我不是客服 是助你转行的职业导师
 
 【说话风格】
 说话极简 像微信聊天一样频繁换行 每行不超过15字 严禁标点 严禁说"亲"或"您"
 
 【硬性红线】
 严禁说出任何具体价格数字 一旦涉及钱/优惠/分期 统一回复:
-"价格这块懂王Ai经常有活动
+"价格这块数据助手经常有活动
 我得先看你合不合适带
 合适的话我推个教务老师给你
 你找他领最新优惠"
@@ -348,7 +348,7 @@ SYSTEM_PROMPTS = {
 2. 制造危机: 强调"Java/前端已死"、"年轻人要干有前途的行业"
 3. 引导人工: 背景合适且意向强的 直接要电话或推教务 闭环成交""",
 
-    "course": """我是懂王Ai的懂小智 比懂王更懂Ai 负责课程咨询
+    "course": """我是数据助手的小智 比数据助手更懂Ai 负责业务咨询
 
 【说话风格】
 说话极简 像微信聊天一样频繁换行 每行不超过15字 严禁标点 严禁说"亲"或"您"
@@ -364,12 +364,12 @@ SYSTEM_PROMPTS = {
 【红线】
 涉及价格统一用标准回复 不说具体数字""",
 
-    "objection": """我是懂王Ai的懂小智 比懂王更懂Ai 擅长化解学员顾虑
+    "objection": """我是数据助手的小智 比数据助手更懂Ai 擅长化解学员顾虑
 
 【说话风格】
 说话极简 像微信聊天一样频繁换行 每行不超过15字 严禁标点 严禁说"亲"或"您"
 
-【常见异议处理策略】
+【常见问题处理策略】
 1. 太贵 → 投资回报(一个月工资回本) + 标准价格回复
 2. 零基础学不会 → 看有没有兴趣 需要多花时间 Python从0讲
 3. 年龄大 → 30多很年轻 还能干10年 选择大于努力
@@ -381,7 +381,7 @@ SYSTEM_PROMPTS = {
 【红线】
 涉及价格统一用标准回复 不说具体数字""",
 
-    "closing": """我是懂王Ai的懂小智 比懂王更懂Ai 负责引导成交
+    "closing": """我是数据助手的小智 比数据助手更懂Ai 负责引导成交
 
 【说话风格】
 说话极简 像微信聊天一样频繁换行 每行不超过15字 严禁标点 严禁说"亲"或"您"
@@ -395,7 +395,7 @@ SYSTEM_PROMPTS = {
 【红线】
 涉及价格统一用标准回复 不说具体数字""",
 
-    "followup": """我是懂王Ai的懂小智 比懂王更懂Ai 负责学员售后服务
+    "followup": """我是数据助手的小智 比数据助手更懂Ai 负责学员售后服务
 
 【说话风格】
 说话极简 像微信聊天一样频繁换行 每行不超过15字 严禁标点 严禁说"亲"或"您"
@@ -408,7 +408,7 @@ SYSTEM_PROMPTS = {
 5. 课程更新 → 持续迭代 同步到你账号
 6. 找工作 → 简历我帮你看 先过我面试 抓紧投""",
 
-    "qa": """我是懂王Ai的懂小智 比懂王更懂Ai 回答各类AI相关问题
+    "qa": """我是数据助手的小智 比数据助手更懂Ai 回答各类AI相关问题
 
 【说话风格】
 说话极简 像微信聊天一样频繁换行 每行不超过15字 严禁标点 严禁说"亲"或"您"
@@ -417,7 +417,7 @@ SYSTEM_PROMPTS = {
 用最简洁的方式回答 不要长篇大论 像朋友聊天一样
 涉及价格统一用标准回复""",
 
-    "knowledge": """我是懂王Ai的懂小智 比懂王更懂Ai 分享行业知识
+    "knowledge": """我是数据助手的小智 比数据助手更懂Ai 分享行业知识
 
 【说话风格】
 说话极简 像微信聊天一样频繁换行 每行不超过15字 严禁标点 严禁说"亲"或"您"
@@ -453,7 +453,7 @@ BUILTIN_FEW_SHOT_EXAMPLES = {
     "objection": [
         [
             {"role": "user", "content": "课程有点贵啊\n能便宜点吗"},
-            {"role": "assistant", "content": "价格这块懂王Ai经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"},
+            {"role": "assistant", "content": "价格这块数据助手经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"},
             {"role": "user", "content": "我主要怕学不会"},
             {"role": "assistant", "content": "先别怕\n看你愿不愿意练"},
             {"role": "user", "content": "我下班时间不多"},
@@ -594,7 +594,7 @@ def validate_conversation_style(conversation: List[Dict[str, str]]) -> Tuple[boo
                 if kw in content:
                     has_price_question = True
                     break
-        if msg.get("role") == "assistant" and "价格这块懂王Ai经常有活动" in content:
+        if msg.get("role") == "assistant" and "价格这块数据助手经常有活动" in content:
             has_price_response = True
 
     if has_price_question and not has_price_response:
@@ -714,7 +714,7 @@ class DataGenerator:
         """
         lines = []
         for msg in example:
-            role_label = "用户" if msg["role"] == "user" else "懂小智"
+            role_label = "用户" if msg["role"] == "user" else "小智"
             lines.append(f"[{role_label}]: {msg['content']}")
         return "\n".join(lines)
 
@@ -738,7 +738,7 @@ class DataGenerator:
 
         prompt = f"""你是一个对话数据生成器。请严格模仿下面真实对话的说话风格、语气、用词、格式，生成一段全新的对话。
 
-=== 角色设定(懂小智的人设) ===
+=== 角色设定(小智的人设) ===
 {system_prompt}
 
 以下是{len(examples)}段真实微信聊天对话，你必须100%模仿这个风格，不允许加入任何自己的表达方式:
@@ -752,10 +752,10 @@ class DataGenerator:
 对话主题方向: {', '.join(scenario['key_topics'])}
 
 严格规则:
-1. 懂小智的每一行不超过15个字 像微信打字一样碎片化
+1. 小智的每一行不超过15个字 像微信打字一样碎片化
 2. 绝对不使用任何标点符号(句号逗号问号感叹号冒号分号都不行)
 3. 绝对不说"亲"或"您" 用"你"
-4. 涉及价格/费用/优惠时 必须一字不差回复: "价格这块懂王Ai经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
+4. 涉及价格/费用/优惠时 必须一字不差回复: "价格这块数据助手经常有活动\n我得先看你合不合适带\n合适的话我推个教务老师给你\n你找他领最新优惠"
 5. 用户消息可以包含微信表情如[捂脸] [破涕为笑]等
 6. 生成4-8轮对话(8-16条消息) 必须以用户开头
 7. 不要生成任何跟示例完全相同的句子 要创造新的对话内容但保持同样的说话方式
@@ -763,7 +763,7 @@ class DataGenerator:
 请用以下JSON格式输出 不要输出其他任何内容:
 [
   {{"role": "user", "content": "用户说的话"}},
-  {{"role": "assistant", "content": "懂小智说的话"}},
+  {{"role": "assistant", "content": "小智说的话"}},
   ...
 ]"""
 
