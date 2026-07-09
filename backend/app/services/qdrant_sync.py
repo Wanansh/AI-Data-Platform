@@ -608,6 +608,74 @@ def scroll_source(
         offset = next_offset
 
 
+def search_production(
+    query_vector: list,
+    limit: int = 10,
+    filters: Optional[dict] = None,
+    client=None,
+) -> list[dict]:
+    """通过 alias 在生产 collection 中执行向量检索。
+
+    alias 由 KB 版本管理的 promote/rollback 控制指向哪个版本 collection，
+    生产查询始终走 alias，版本切换对查询透明。
+    """
+    from qdrant_client.models import Filter, FieldCondition, MatchValue, Range
+    if client is None:
+        client = _get_qdrant_client()
+    settings = get_settings()
+    alias_name = settings.qdrant_collection
+
+    qdrant_filter = None
+    if filters:
+        conditions = []
+        if "chunk_type" in filters:
+            conditions.append(FieldCondition(
+                key="chunk_type", match=MatchValue(value=filters["chunk_type"])
+            ))
+        if "session_id" in filters:
+            conditions.append(FieldCondition(
+                key="session_id", match=MatchValue(value=filters["session_id"])
+            ))
+        if "min_quality_score" in filters:
+            conditions.append(FieldCondition(
+                key="quality_score", range=Range(gte=filters["min_quality_score"])
+            ))
+        if conditions:
+            qdrant_filter = Filter(must=conditions)
+
+    results = client.search(
+        collection_name=alias_name,
+        query_vector=query_vector,
+        limit=limit * 3,  # 多取一些，用于加权后重排
+        with_payload=True,
+        query_filter=qdrant_filter,
+    )
+
+    items = []
+    for r in results:
+        payload = r.payload or {}
+        sim = float(r.score)
+        # labeled 类型加权 1.2x
+        if payload.get("chunk_type") == "labeled":
+            sim *= 1.2
+        items.append({
+            "id": r.id,
+            "content_block": payload.get("content", ""),
+            "topic_summary": payload.get("topic", ""),
+            "session_id": payload.get("session_id", ""),
+            "keywords": payload.get("keywords", []),
+            "chunk_type": payload.get("chunk_type", "chat"),
+            "start_time": payload.get("start_time"),
+            "end_time": payload.get("end_time"),
+            "quality_score": payload.get("quality_score"),
+            "similarity": sim,
+            "source": payload.get("chunk_type", "chat"),
+        })
+
+    items.sort(key=lambda x: x["similarity"], reverse=True)
+    return items[:limit]
+
+
 def copy_to_version(
     version_collection: str,
     filters: Optional[dict] = None,

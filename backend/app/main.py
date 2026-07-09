@@ -13,11 +13,12 @@ from app.models.chat import RawChat, KnowledgeChunk, Session, Contact, LabeledCo
 from app.models.eval import (
     EvalProject, EvalDatasetVersion, EvalDatasetCase,
     KnowledgeBaseVersion, PromoteHistory, EvalTask, EvalResult, EvalReport,
+    AutoBuildConfig,
 )
 from app.models.user import User
 from app.models.prompt import PromptVersion
 from app.routers import chats, search, export, filter, labeling, admin, custom, auth, ingest, sync, eval, prompt
-from app.services.schema_sync import ensure_legacy_raw_chat_schema, ensure_ingested_document_content_columns, ensure_knowledge_base_version_production_column, ensure_kb_version_failed_fields, ensure_pgvector_removed
+from app.services.schema_sync import ensure_legacy_raw_chat_schema, ensure_ingested_document_content_columns, ensure_knowledge_base_version_production_column, ensure_kb_version_failed_fields, ensure_pgvector_removed, ensure_auto_build_tables
 try:
     from app.services.file_watcher import start_file_watcher, stop_file_watcher
     from app.services.scheduler import start_scheduler, stop_scheduler
@@ -53,6 +54,9 @@ async def lifespan(app: FastAPI):
         added_kb_failed = ensure_kb_version_failed_fields(engine)
         if added_kb_failed:
             print(f"[INFO] Patched kb version failed fields: {', '.join(added_kb_failed)}")
+        auto_build_cols = ensure_auto_build_tables(engine)
+        if auto_build_cols:
+            print(f"[INFO] Patched auto-build fields: {', '.join(auto_build_cols)}")
         pgvector_removed = ensure_pgvector_removed(engine)
         if pgvector_removed:
             print(f"[INFO] Migrated knowledge_chunks for Qdrant-only: {', '.join(pgvector_removed)}")
@@ -68,11 +72,23 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[WARN] Ingestion services startup failed: {e}")
 
+    # 启动自动构建调度器
+    try:
+        from app.services.auto_kb_pipeline import start_auto_build_scheduler
+        start_auto_build_scheduler()
+    except Exception as e:
+        print(f"[WARN] Auto-build scheduler startup failed: {e}")
+
     yield
 
     # 关闭时清理
     stop_file_watcher()
     stop_scheduler()
+    try:
+        from app.services.auto_kb_pipeline import stop_auto_build_scheduler
+        stop_auto_build_scheduler()
+    except Exception:
+        pass
     print("[INFO] Shutting down...")
 
 

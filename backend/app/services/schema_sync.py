@@ -208,3 +208,23 @@ def ensure_pgvector_removed(engine) -> list[str]:
                 conn.rollback()
 
     return result
+
+
+def ensure_auto_build_tables(engine) -> list[str]:
+    """为 eval_tasks 和 auto_build_configs 补齐自动构建相关字段/表。"""
+    inspector = inspect(engine)
+    result = []
+
+    # eval_tasks.is_auto_build
+    if 'eval_tasks' in inspector.get_table_names():
+        existing_columns = [col['name'] for col in inspector.get_columns('eval_tasks')]
+        if 'is_auto_build' not in existing_columns:
+            with engine.connect() as conn:
+                try:
+                    conn.execute(text("ALTER TABLE eval_tasks ADD COLUMN IF NOT EXISTS is_auto_build BOOLEAN DEFAULT FALSE"))
+                    conn.commit()
+                    result.append('eval_tasks.is_auto_build')
+                except Exception as e:
+                    print(f"[schema_sync] Failed to add is_auto_build: {e}")
+
+    return result

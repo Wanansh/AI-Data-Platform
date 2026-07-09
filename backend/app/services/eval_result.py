@@ -148,7 +148,7 @@ def _update_progress(db: DBSession, task_id: int):
 
 
 def _check_and_finalize(db: DBSession, task_id: int):
-    """检查是否所有结果已写完，完成时自动生成报告"""
+    """检查是否所有结果已写完，完成时自动生成报告，触发 auto-build 门禁"""
     task = db.query(EvalTask).filter(EvalTask.id == task_id).first()
     if not task or task.status != EvalTaskStatus.RUNNING.value:
         return
@@ -176,7 +176,21 @@ def _check_and_finalize(db: DBSession, task_id: int):
         # 自动生成报告
         from app.services.eval_report import generate_report
         try:
-            generate_report(db, task_id)
+            report = generate_report(db, task_id)
+            # 如果是 auto-build 任务，触发门禁检查
+            if task.is_auto_build:
+                report_dict = {
+                    "metrics": {
+                        "faithfulness": report.avg_faithfulness,
+                        "answer_relevancy": report.avg_answer_relevancy,
+                        "context_relevancy": report.avg_context_relevancy,
+                        "context_precision": report.avg_context_precision,
+                        "answer_correctness": report.avg_answer_correctness,
+                        "answer_similarity": report.avg_answer_similarity,
+                    },
+                }
+                from app.services.auto_kb_pipeline import handle_auto_build_completed
+                handle_auto_build_completed(db, task_id, report_dict)
         except Exception as e:
             print(f"[EvalResult] Auto-generate report failed for task {task_id}: {e}")
 

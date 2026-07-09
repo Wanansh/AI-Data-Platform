@@ -938,3 +938,137 @@ def regenerate_eval_report(
         return report_svc.get_report(db, task_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ==================== 自动构建配置 ====================
+
+class AutoBuildConfigCreate(BaseModel):
+    project_id: int
+    enabled: bool = True
+    cron_expression: str = Field(default="0 2 * * *", description="cron 表达式（分 时 日 月 周）")
+    regression_threshold: float = Field(default=0.05, ge=0, le=1, description="允许的最大退化幅度")
+    min_regressed_metrics: int = Field(default=2, ge=1, le=6, description="至少几个指标退化才告警")
+    notify_email: Optional[str] = None
+
+
+@router.get("/auto-build-configs")
+def list_auto_build_configs(
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """列出所有自动构建配置"""
+    from app.models.eval import AutoBuildConfig as ABCfg, EvalProject
+    configs = db.query(ABCfg).all()
+    return [
+        {
+            "id": c.id,
+            "project_id": c.project_id,
+            "project_name": db.query(EvalProject).filter(EvalProject.id == c.project_id).first().name if db.query(EvalProject).filter(EvalProject.id == c.project_id).first() else None,
+            "enabled": c.enabled,
+            "cron_expression": c.cron_expression,
+            "regression_threshold": c.regression_threshold,
+            "min_regressed_metrics": c.min_regressed_metrics,
+            "notify_email": c.notify_email,
+            "last_run_at": c.last_run_at.isoformat() if c.last_run_at else None,
+            "last_status": c.last_status,
+            "last_message": c.last_message,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+        for c in configs
+    ]
+
+
+@router.post("/auto-build-configs")
+def create_auto_build_config(
+    data: AutoBuildConfigCreate,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """创建自动构建配置（每个项目一条）"""
+    from app.models.eval import AutoBuildConfig as ABCfg, EvalProject
+
+    project = db.query(EvalProject).filter(EvalProject.id == data.project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+
+    existing = db.query(ABCfg).filter(ABCfg.project_id == data.project_id).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="该项目已有自动构建配置，请使用 PUT 更新")
+
+    cfg = ABCfg(
+        project_id=data.project_id,
+        enabled=data.enabled,
+        cron_expression=data.cron_expression,
+        regression_threshold=data.regression_threshold,
+        min_regressed_metrics=data.min_regressed_metrics,
+        notify_email=data.notify_email,
+    )
+    db.add(cfg)
+    db.commit()
+    db.refresh(cfg)
+    return {"id": cfg.id, "project_id": cfg.project_id, "enabled": cfg.enabled, "message": "配置已创建"}
+
+
+@router.put("/auto-build-configs/{config_id}")
+def update_auto_build_config(
+    config_id: int,
+    data: AutoBuildConfigCreate,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """更新自动构建配置"""
+    from app.models.eval import AutoBuildConfig as ABCfg
+
+    cfg = db.query(ABCfg).filter(ABCfg.id == config_id).first()
+    if not cfg:
+        raise HTTPException(status_code=404, detail="配置不存在")
+
+    cfg.project_id = data.project_id
+    cfg.enabled = data.enabled
+    cfg.cron_expression = data.cron_expression
+    cfg.regression_threshold = data.regression_threshold
+    cfg.min_regressed_metrics = data.min_regressed_metrics
+    cfg.notify_email = data.notify_email
+    db.commit()
+    db.refresh(cfg)
+    return {"id": cfg.id, "enabled": cfg.enabled, "message": "配置已更新"}
+
+
+@router.delete("/auto-build-configs/{config_id}")
+def delete_auto_build_config(
+    config_id: int,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """删除自动构建配置"""
+    from app.models.eval import AutoBuildConfig as ABCfg
+
+    cfg = db.query(ABCfg).filter(ABCfg.id == config_id).first()
+    if not cfg:
+        raise HTTPException(status_code=404, detail="配置不存在")
+
+    db.delete(cfg)
+    db.commit()
+    return {"message": "配置已删除"}
+
+
+@router.post("/auto-build-configs/{config_id}/trigger")
+def trigger_auto_build_now(
+    config_id: int,
+    db: DBSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """手动触发一次自动构建（不等待定时）"""
+    from app.models.eval import AutoBuildConfig as ABCfg, EvalProject
+    from app.services.auto_kb_pipeline import _run_pipeline_async
+
+    cfg = db.query(ABCfg).filter(ABCfg.id == config_id).first()
+    if not cfg:
+        raise HTTPException(status_code=404, detail="配置不存在")
+
+    project = db.query(EvalProject).filter(EvalProject.id == cfg.project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="关联项目不存在")
+
+    _run_pipeline_async(cfg.id, project.code)
+    return {"message": f"已触发 {project.code} 的自动构建管道"}

@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.models.chat import Contact, Session, RawChat, KnowledgeChunk
 from app.services.embedding import get_embedding_service
 from app.services.qdrant_sync import (
-    _get_qdrant_client, ensure_source_collection, upsert_to_source, search_source,
+    _get_qdrant_client, ensure_source_collection, upsert_to_source, search_source, search_production,
 )
 
 settings = get_settings()
@@ -554,7 +554,7 @@ class SemanticSearch:
             filters["chunk_type"] = chunk_type
 
         try:
-            return search_source(query_embedding, limit=limit, filters=filters)
+            return search_production(query_embedding, limit=limit, filters=filters)
         except Exception as e:
             print(f"[SemanticSearch] Qdrant search failed: {e}")
             return []

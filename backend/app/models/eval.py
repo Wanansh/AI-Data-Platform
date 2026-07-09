@@ -209,6 +209,9 @@ class EvalTask(Base):
     completed_at = Column(DateTime)
     error_message = Column(Text)  # 失败时的错误信息
 
+    # 自动构建标记：为 True 时，评测完成后会触发自动发布/告警
+    is_auto_build = Column(Boolean, default=False)
+
     # 元数据
     created_by = Column(String(100))
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -317,3 +320,26 @@ class EvalReport(Base):
     # 关系
     task = relationship("EvalTask", back_populates="report", foreign_keys=[task_id])
     baseline_task = relationship("EvalTask", foreign_keys=[baseline_task_id])
+
+
+# ==================== 自动构建配置 ====================
+
+
+class AutoBuildConfig(Base):
+    """自动构建 + 评测 + 发布配置（每个项目一条）"""
+    __tablename__ = "auto_build_configs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, ForeignKey("eval_projects.id"), nullable=False, unique=True, index=True)
+    enabled = Column(Boolean, default=False)  # 是否启用
+    cron_expression = Column(String(50), default="0 2 * * *")  # cron 表达式，默认每天凌晨 2 点
+    regression_threshold = Column(Float, default=0.05)  # 允许的最大退化幅度（0.05 = 5%）
+    min_regressed_metrics = Column(Integer, default=2)  # 至少几个指标退化才告警
+    notify_email = Column(String(200))  # 告警通知邮箱（可选）
+    last_run_at = Column(DateTime)  # 上次执行时间
+    last_status = Column(String(50))  # 上次执行结果: success / regression / error
+    last_message = Column(Text)  # 上次执行消息
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    project = relationship("EvalProject")

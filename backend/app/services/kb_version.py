@@ -140,10 +140,10 @@ def create_kb_version(
 # ==================== 发布 & 回滚 ====================
 
 def _do_promote(db: DBSession, kbv: KnowledgeBaseVersion):
-    """内部：切换 Qdrant alias 到指定版本的 collection，更新 DB 标记"""
+    """内部：切换 Qdrant alias 到指定版本的 collection（原子操作，无空窗期），更新 DB 标记"""
     from app.config import get_settings
     from app.services.qdrant_sync import _get_qdrant_client
-    from qdrant_client.models import CreateAliasOperation
+    from qdrant_client.models import CreateAliasOperation, DeleteAliasOperation
 
     settings = get_settings()
     alias_name = settings.qdrant_collection
@@ -158,23 +158,28 @@ def _do_promote(db: DBSession, kbv: KnowledgeBaseVersion):
     if kbv.qdrant_collection not in collections:
         raise ValueError(f"目标集合 {kbv.qdrant_collection} 在 Qdrant 中不存在，请先完成构建")
 
-    # 删除旧 alias，创建新 alias
+    # 原子切换 alias：一次 update_collection_aliases 同时删旧 + 建新
+    # Qdrant 服务端保证这两步原子执行，不会出现 alias 空窗期
+    operations = []
     try:
-        client.delete_alias(alias_name)
-        print(f"[KB-Promote] Deleted existing alias: {alias_name}")
+        aliases_info = client.get_collection_aliases()
+        if any(a.alias_name == alias_name for a in aliases_info.aliases):
+            operations.append(
+                DeleteAliasOperation(delete_alias={"alias_name": alias_name})
+            )
     except Exception:
         pass
 
-    client.update_collection_aliases(
-        change_aliases_operations=[
-            CreateAliasOperation(
-                create_alias={
-                    "collection_name": kbv.qdrant_collection,
-                    "alias_name": alias_name,
-                }
-            )
-        ]
+    operations.append(
+        CreateAliasOperation(
+            create_alias={
+                "collection_name": kbv.qdrant_collection,
+                "alias_name": alias_name,
+            }
+        )
     )
+
+    client.update_collection_aliases(change_aliases_operations=operations)
     print(f"[KB-Promote] Alias {alias_name} → {kbv.qdrant_collection}")
 
     # 更新 DB
@@ -184,12 +189,44 @@ def _do_promote(db: DBSession, kbv: KnowledgeBaseVersion):
     kbv.is_production = True
 
 
+def _sync_latest_to_version(db: DBSession, kbv: KnowledgeBaseVersion):
+    """发布前增量同步：将 source collection 中自构建以来的新数据补进版本 collection。
+
+    使用 upsert（幂等），已有点直接覆盖，新增点写入。
+    失败不阻塞发布——宁可漏几条新数据，也不阻止版本切换。
+    """
+    from app.services.qdrant_sync import _get_qdrant_client, copy_to_version
+
+    try:
+        client = _get_qdrant_client()
+        build_config = kbv.build_config or {}
+        filters = _build_qdrant_filters(build_config)
+
+        new_count = copy_to_version(
+            version_collection=kbv.qdrant_collection,
+            filters=filters if filters else None,
+            cancel_event=None,
+            client=client,
+        )
+
+        delta = new_count - (kbv.chunk_count or 0)
+        if delta > 0:
+            kbv.chunk_count = new_count
+            print(f"[KB-Promote] Pre-sync: +{delta} new chunks → {kbv.qdrant_collection}")
+        else:
+            print(f"[KB-Promote] Pre-sync: no new data (chunk_count={kbv.chunk_count})")
+
+    except Exception as e:
+        print(f"[KB-Promote] Pre-sync warning (non-fatal): {e}")
+        # 不阻塞发布——即使增量同步失败，仍可切换 alias
+
+
 def promote_to_production(
     db: DBSession,
     version_id: int,
     performed_by: str = "system",
 ) -> KnowledgeBaseVersion:
-    """将指定 KB 版本发布为线上生产版本"""
+    """将指定 KB 版本发布为线上生产版本（含发布前增量同步 + 原子 alias 切换）"""
     kbv = get_kb_version(db, version_id)
     if not kbv:
         raise ValueError("版本不存在")
@@ -200,6 +237,9 @@ def promote_to_production(
     current_prod = db.query(KnowledgeBaseVersion).filter(
         KnowledgeBaseVersion.is_production == True  # noqa: E712
     ).first()
+
+    # 发布前增量同步：把构建完成后 source 里新增的数据补进版本 collection
+    _sync_latest_to_version(db, kbv)
 
     _do_promote(db, kbv)
     db.commit()
@@ -237,6 +277,9 @@ def rollback_to_version(
     current_prod = db.query(KnowledgeBaseVersion).filter(
         KnowledgeBaseVersion.is_production == True  # noqa: E712
     ).first()
+
+    # 回滚前增量同步：把 source 里新增的数据补进目标版本 collection
+    _sync_latest_to_version(db, kbv)
 
     _do_promote(db, kbv)
     db.commit()
@@ -526,14 +569,8 @@ def _build_kb_version_task(version_id: int):
             _cancel_events.pop(version_id, None)
 
 
-def _do_build(db: DBSession, kbv: KnowledgeBaseVersion, build_config: dict):
-    """执行实际的构建：从 Qdrant source collection → 复制到版本 collection"""
-    from app.services.qdrant_sync import _get_qdrant_client, copy_to_version
-
-    client = _get_qdrant_client()
-    collection_name = kbv.qdrant_collection
-
-    # 构建 Qdrant payload 过滤条件
+def _build_qdrant_filters(build_config: dict) -> dict:
+    """从 build_config 构建 Qdrant payload 过滤条件"""
     filters = {}
 
     time_range = build_config.get("time_range")
@@ -558,6 +595,17 @@ def _do_build(db: DBSession, kbv: KnowledgeBaseVersion, build_config: dict):
     categories = build_config.get("categories")
     if categories:
         filters["chunk_types"] = categories
+
+    return filters
+
+
+def _do_build(db: DBSession, kbv: KnowledgeBaseVersion, build_config: dict):
+    """执行实际的构建：从 Qdrant source collection → 复制到版本 collection"""
+    from app.services.qdrant_sync import _get_qdrant_client, copy_to_version
+
+    client = _get_qdrant_client()
+    collection_name = kbv.qdrant_collection
+    filters = _build_qdrant_filters(build_config)
 
     # 获取取消事件
     with _cancel_lock:
